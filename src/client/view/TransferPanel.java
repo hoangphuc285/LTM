@@ -30,6 +30,7 @@ public class TransferPanel extends JPanel {
     private final JButton btnClearCompleted = new JButton("Don tac vu xong");
 
     private final JPopupMenu contextMenu    = new JPopupMenu();
+    private final JMenuItem menuViewError   = new JMenuItem("Xem chi tiet loi");
     private final JMenuItem menuCancel      = new JMenuItem("Huy tac vu dang chon");
     private final JMenuItem menuRemove      = new JMenuItem("Xoa khoi danh sach");
 
@@ -105,19 +106,23 @@ public class TransferPanel extends JPanel {
         add(bottomPanel, BorderLayout.SOUTH);
 
         // Context menu
+        contextMenu.add(menuViewError);
+        contextMenu.addSeparator();
         contextMenu.add(menuCancel);
         contextMenu.add(menuRemove);
 
+        menuViewError.addActionListener(e -> showSelectedTaskError());
+
         queueTable.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2) {
-                    int r = queueTable.rowAtPoint(e.getPoint());
-                    if (r >= 0) {
-                        String id = (String) queueTableModel.getValueAt(r, 0);
-                        String err = taskErrorMap.get(id);
-                        if (err != null && !err.isEmpty()) {
-                            JOptionPane.showMessageDialog(TransferPanel.this, err,
-                                    "Chi tiết lỗi tác vụ " + id, JOptionPane.ERROR_MESSAGE);
+                int r = queueTable.rowAtPoint(e.getPoint());
+                if (r >= 0) {
+                    String id = (String) queueTableModel.getValueAt(r, 0);
+                    String err = taskErrorMap.get(id);
+                    if (err != null && !err.isEmpty()) {
+                        statusLabel.setText("Loi [" + id + "]: " + err.replace('\n', ' '));
+                        if (e.getClickCount() == 2) {
+                            showSelectedTaskError();
                         }
                     }
                 }
@@ -130,6 +135,8 @@ public class TransferPanel extends JPanel {
                     int r = queueTable.rowAtPoint(e.getPoint());
                     if (r >= 0 && !queueTable.isRowSelected(r)) queueTable.setRowSelectionInterval(r, r);
                     boolean hasSel = queueTable.getSelectedRow() != -1;
+                    String id = hasSel ? (String) queueTableModel.getValueAt(queueTable.getSelectedRow(), 0) : null;
+                    menuViewError.setEnabled(id != null && taskErrorMap.containsKey(id));
                     menuCancel.setEnabled(hasSel);
                     menuRemove.setEnabled(hasSel);
                     contextMenu.show(queueTable, e.getX(), e.getY());
@@ -374,6 +381,16 @@ public class TransferPanel extends JPanel {
             return;
         }
         if (onCancelTaskCallback != null) onCancelTaskCallback.accept(id);
+    }
+
+    private void showSelectedTaskError() {
+        int r = queueTable.getSelectedRow();
+        if (r == -1) return;
+        String id = (String) queueTableModel.getValueAt(r, 0);
+        String err = taskErrorMap.get(id);
+        if (err != null && !err.isEmpty()) {
+            JOptionPane.showMessageDialog(this, err, "Chi tiết lỗi tác vụ " + id, JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private void pauseOrResumeSelectedTask() {

@@ -81,8 +81,10 @@ public class ClientSession implements Runnable {
 
                 if ("PASS".equals(cmd)) {
                     gui.log("[Client " + clientIp + "]: PASS ********");
+                    gui.updateClientLastCommand(clientIp, "PASS ********");
                 } else {
                     gui.log("[Client " + clientIp + "]: " + line);
+                    gui.updateClientLastCommand(clientIp, line);
                 }
 
                 if ("QUIT".equals(cmd)) {
@@ -290,6 +292,7 @@ public class ClientSession implements Runnable {
                 }
                 if (targetCwd.exists() && targetCwd.isDirectory()) {
                     currentPath = toVirtualPath(targetCwd.toPath());
+                    gui.updateClientPath(clientIp, currentPath);
                     sendResponse("250 Directory successfully changed to " + currentPath);
                 } else {
                     sendResponse("550 Failed to change directory: not found.");
@@ -302,6 +305,7 @@ public class ClientSession implements Runnable {
                 } else {
                     int lastSlash = currentPath.lastIndexOf('/');
                     currentPath = (lastSlash <= 0) ? "/" : currentPath.substring(0, lastSlash);
+                    gui.updateClientPath(clientIp, currentPath);
                     sendResponse("200 Directory successfully changed to " + currentPath);
                 }
                 return true;
@@ -702,13 +706,16 @@ public class ClientSession implements Runnable {
             }
             byte[] buffer = new byte[8192];
             int len;
+            long sentTotal = 0;
             while (!abortRequested && (len = fis.read(buffer)) != -1) {
                 os.write(buffer, 0, len);
+                sentTotal += len;
             }
             os.flush();
             if (abortRequested) {
                 sendResponse("426 Connection closed; transfer aborted.");
             } else {
+                gui.addClientBytes(clientIp, sentTotal, 0);
                 gui.log("Client [" + clientIp + "] đã tải xuống tập tin: " + argument + (offset > 0 ? " (tiếp tục từ byte " + offset + ")" : ""));
                 DBConnection.logTransfer(currentUser, clientIp, "DOWNLOAD", argument, Math.max(0, downloadFile.length() - offset));
                 sendResponse("226 Transfer complete.");
@@ -801,6 +808,7 @@ public class ClientSession implements Runnable {
         } else if (abortRequested) {
             sendResponse("426 Transfer aborted by client.");
         } else {
+            gui.addClientBytes(clientIp, 0, writtenBytes);
             gui.log("Client [" + clientIp + "] đã tải lên tập tin: " + argument + (appendOffset > 0 ? " (tiếp tục từ byte " + appendOffset + ")" : ""));
             gui.refreshUserFiles(currentUser);
             gui.refreshUsersTable();
@@ -971,6 +979,24 @@ public class ClientSession implements Runnable {
             }
         }
         return file.delete();
+    }
+
+    public void forceDisconnect(String message) {
+        try {
+            if (writer != null && message != null) {
+                writer.write(message + "\r\n");
+                writer.flush();
+            }
+        } catch (IOException ignored) {
+        } finally {
+            closeCurrentDataSocket();
+            closePassiveSocket();
+            try {
+                if (clientSocket != null && !clientSocket.isClosed()) {
+                    clientSocket.close();
+                }
+            } catch (IOException ignored) {}
+        }
     }
 
     private void closeSession() {

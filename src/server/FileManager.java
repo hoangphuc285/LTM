@@ -10,17 +10,18 @@ public class FileManager {
     private final String baseStoragePath;
 
     public FileManager(String baseStoragePath) {
-        // Tìm vị trí hợp lý cho base storage
-        File direct = new File(baseStoragePath);
-        if (direct.exists()) {
-            this.baseStoragePath = direct.getAbsolutePath();
-        } else {
-            File alt = new File("src/server/storage");
-            if (alt.exists()) {
-                this.baseStoragePath = alt.getAbsolutePath();
-            } else {
-                this.baseStoragePath = baseStoragePath;
+        if (baseStoragePath != null && !baseStoragePath.trim().isEmpty()) {
+            File target = new File(baseStoragePath.trim());
+            if (!target.exists()) {
+                target.mkdirs();
             }
+            this.baseStoragePath = target.getAbsolutePath();
+        } else {
+            File serverStorage = new File("src/server/storage");
+            if (!serverStorage.exists()) {
+                serverStorage.mkdirs();
+            }
+            this.baseStoragePath = serverStorage.getAbsolutePath();
         }
     }
 

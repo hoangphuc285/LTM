@@ -88,7 +88,7 @@ public class MainFrame extends JFrame {
         setupGlobalShortcuts();
         initListeners();
 
-        keepAliveTimer = new javax.swing.Timer(30000, e -> {
+        keepAliveTimer = new javax.swing.Timer(10000, e -> {
             if (mainConnection != null && mainConnection.isConnected()) {
                 new Thread(() -> {
                     try {
@@ -97,7 +97,9 @@ public class MainFrame extends JFrame {
                                 mainConnection.sendCommand(FTPCommand.NOOP, null);
                             }
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception ex) {
+                        handleForcedDisconnect("Mất kết nối tới máy chủ: " + ex.getMessage());
+                    }
                 }).start();
             }
         });
@@ -322,9 +324,30 @@ public class MainFrame extends JFrame {
         return true;
     }
 
+    private void handleForcedDisconnect(String reason) {
+        if (keepAliveTimer != null) keepAliveTimer.stop();
+        if (transferManager != null) transferManager.shutdown();
+        mainConnection = null;
+        SwingUtilities.invokeLater(() -> {
+            loginPanel.setConnectedState(false);
+            remoteFilePanel.updateFileList(null);
+            remoteFilePanel.setCurrentPath("/");
+            transferPanel.updateProgress(0, "Đã mất kết nối: " + reason);
+            lblConnectionStatus.setText("Trạng thái: Đã ngắt kết nối");
+            lblConnectionStatus.setForeground(Color.RED);
+            JOptionPane.showMessageDialog(this,
+                    "Phiên kết nối đã bị ngắt!\nNguyên nhân: " + reason,
+                    "Ngắt kết nối", JOptionPane.WARNING_MESSAGE);
+        });
+    }
+
     private void showConnectionError(Exception ex) {
         String detail = FTPErrorExplainer.explainException(loginPanel.getHost(), loginPanel.getPort(), ex);
         appendLog("Lỗi kết nối: " + detail);
+        if (mainConnection == null || !mainConnection.isConnected()) {
+            handleForcedDisconnect(detail);
+            return;
+        }
         SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
                 this,
                 detail,
@@ -383,6 +406,7 @@ public class MainFrame extends JFrame {
                     FTPResponse passResp = conn.sendCommand(FTPCommand.PASS, pass);
 
                     if (passResp.isSuccess()) {
+                        conn.setDisconnectListener(this::handleForcedDisconnect);
                         conn.negotiateCapabilities();
                         mainConnection = conn;
                         transferService = new FileTransferService(mainConnection);

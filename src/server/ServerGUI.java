@@ -19,7 +19,7 @@ public class ServerGUI extends JFrame {
     private final JToggleButton btnStartStop = new JToggleButton("Khoi chay Server");
     private final JLabel lblStatus = new JLabel("Trạng thái: ĐÃ DỪNG", SwingConstants.LEFT);
     private final JTextField txtPort = new JTextField("2121", 5);
-    private final JTextField txtStorage = new JTextField("storage", 10);
+    private final JTextField txtStorage = new JTextField("src/server/storage", 14);
     private final JButton btnConfig = new JButton("Luu Cau hinh");
     private final JToggleButton btnThemeToggle = new JToggleButton("Giao dien Toi");
 
@@ -61,8 +61,10 @@ public class ServerGUI extends JFrame {
     private final JLabel lblStatUptime = new JLabel("Thời gian chạy: 00:00:00");
 
     private Server serverInstance;
-    private final FileManager fileManager = new FileManager("storage");
+    private FileManager fileManager = new FileManager("src/server/storage");
     private final UserManager userManager = new UserManager("config/users.conf");
+    private final java.util.Map<String, long[]> clientTrafficMap = new java.util.concurrent.ConcurrentHashMap<>();
+    private long totalServerBytes = 0;
     private long serverStartTime = 0;
     private javax.swing.Timer uptimeTimer;
     private int transferCount = 0;
@@ -117,7 +119,43 @@ public class ServerGUI extends JFrame {
         DefaultTableCellRenderer center = new DefaultTableCellRenderer();
         center.setHorizontalAlignment(SwingConstants.CENTER);
         for (int i = 0; i < clientTable.getColumnCount(); i++) {
-            if (i != 0) clientTable.getColumnModel().getColumn(i).setCellRenderer(center);
+            if (i == 2) {
+                clientTable.getColumnModel().getColumn(i).setCellRenderer(new ClientStatusRenderer());
+            } else if (i != 0) {
+                clientTable.getColumnModel().getColumn(i).setCellRenderer(center);
+            }
+        }
+    }
+
+    private static class ClientStatusRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value,
+                                                       boolean isSelected, boolean hasFocus,
+                                                       int row, int column) {
+            JLabel lbl = (JLabel) super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            lbl.setHorizontalAlignment(SwingConstants.CENTER);
+            String s = value != null ? value.toString() : "";
+            boolean isOnline = s.contains("Online") || s.contains("Connected") || s.contains("Logged In");
+            lbl.setIcon(new StatusDotIcon(isOnline ? new Color(34, 197, 94) : new Color(156, 163, 175)));
+            if (!isSelected) {
+                lbl.setForeground(isOnline ? new Color(22, 163, 74) : new Color(107, 114, 128));
+            }
+            return lbl;
+        }
+    }
+
+    private static class StatusDotIcon implements Icon {
+        private final Color color;
+        StatusDotIcon(Color color) { this.color = color; }
+        @Override public int getIconWidth() { return 10; }
+        @Override public int getIconHeight() { return 10; }
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(color);
+            g2.fillOval(x, y, 10, 10);
+            g2.dispose();
         }
     }
 
@@ -203,7 +241,10 @@ public class ServerGUI extends JFrame {
             String ip = (String) clientTableModel.getValueAt(r, 0);
             int confirm = JOptionPane.showConfirmDialog(this, "Bạn chắc chắn muốn ngắt kết nối client: " + ip + "?", "Xác nhận Kick", JOptionPane.YES_NO_OPTION);
             if (confirm == JOptionPane.YES_OPTION) {
-                removeClient(ip);
+                if (serverInstance != null) {
+                    serverInstance.kickClient(ip);
+                }
+                markClientStatus(ip, "Offline (Kicked)");
                 log("Quản trị viên đã ngắt kết nối cưỡng chế client: " + ip);
             }
         });
@@ -313,7 +354,7 @@ public class ServerGUI extends JFrame {
                     case "RW"  -> "RW (Đọc / Ghi)";
                     default    -> "R (Chỉ đọc)";
                 };
-                userTableModel.addRow(new Object[]{u, permDisplay, "storage/" + u, usedStr + " / " + quotaStr});
+                userTableModel.addRow(new Object[]{u, permDisplay, "src/server/storage/" + u, usedStr + " / " + quotaStr});
             }
         });
     }
@@ -322,6 +363,9 @@ public class ServerGUI extends JFrame {
         if (serverInstance == null || !serverInstance.isRunning()) {
             int port = 2121;
             try { port = Integer.parseInt(txtPort.getText().trim()); } catch (Exception ignored) {}
+            String storagePath = txtStorage.getText().trim();
+            if (storagePath.isEmpty()) storagePath = Server.DEFAULT_STORAGE_PATH;
+            fileManager = new FileManager(storagePath);
             serverInstance = new Server(port, this, userManager, fileManager);
             new Thread(() -> serverInstance.start()).start();
 
@@ -410,8 +454,9 @@ public class ServerGUI extends JFrame {
     public void addClient(String ip) {
         SwingUtilities.invokeLater(() -> {
             String time = new SimpleDateFormat("HH:mm:ss").format(new Date());
-            clientTableModel.addRow(new Object[]{ip, "Chưa đăng nhập", "Connected", "/", "None", "0 B / 0 B", time});
-            lblStatClients.setText("Clients online: " + clientTableModel.getRowCount());
+            clientTrafficMap.put(ip, new long[]{0L, 0L});
+            clientTableModel.addRow(new Object[]{ip, "Chưa đăng nhập", "Online", "/", "None", "0 B / 0 B", time});
+            updateOnlineClientCount();
         });
     }
 
@@ -420,24 +465,85 @@ public class ServerGUI extends JFrame {
             for (int i = 0; i < clientTableModel.getRowCount(); i++) {
                 if (clientTableModel.getValueAt(i, 0).equals(ip)) {
                     clientTableModel.setValueAt(username, i, 1);
-                    clientTableModel.setValueAt("Logged In", i, 2);
+                    clientTableModel.setValueAt("Online (Logged In)", i, 2);
                     break;
                 }
             }
             refreshUserFiles(username);
+            updateOnlineClientCount();
+        });
+    }
+
+    public void updateClientPath(String ip, String path) {
+        SwingUtilities.invokeLater(() -> {
+            for (int i = 0; i < clientTableModel.getRowCount(); i++) {
+                if (clientTableModel.getValueAt(i, 0).equals(ip)) {
+                    clientTableModel.setValueAt(path, i, 3);
+                    break;
+                }
+            }
+        });
+    }
+
+    public void updateClientLastCommand(String ip, String command) {
+        SwingUtilities.invokeLater(() -> {
+            for (int i = 0; i < clientTableModel.getRowCount(); i++) {
+                if (clientTableModel.getValueAt(i, 0).equals(ip)) {
+                    clientTableModel.setValueAt(command, i, 4);
+                    break;
+                }
+            }
+        });
+    }
+
+    public void addClientBytes(String ip, long sentBytes, long receivedBytes) {
+        long[] stats = clientTrafficMap.computeIfAbsent(ip, k -> new long[]{0L, 0L});
+        stats[0] += Math.max(0, sentBytes);
+        stats[1] += Math.max(0, receivedBytes);
+        totalServerBytes += Math.max(0, sentBytes) + Math.max(0, receivedBytes);
+
+        String trafficStr = client.model.FTPFile.formatSize(stats[0]) + " / " + client.model.FTPFile.formatSize(stats[1]);
+        String totalStr = client.model.FTPFile.formatSize(totalServerBytes);
+        SwingUtilities.invokeLater(() -> {
+            for (int i = 0; i < clientTableModel.getRowCount(); i++) {
+                if (clientTableModel.getValueAt(i, 0).equals(ip)) {
+                    clientTableModel.setValueAt(trafficStr, i, 5);
+                    break;
+                }
+            }
+            lblStatBandwidth.setText("Tổng dung lượng: " + totalStr);
+        });
+    }
+
+    public void markClientStatus(String ip, String statusText) {
+        SwingUtilities.invokeLater(() -> {
+            for (int i = 0; i < clientTableModel.getRowCount(); i++) {
+                if (clientTableModel.getValueAt(i, 0).equals(ip)) {
+                    String current = String.valueOf(clientTableModel.getValueAt(i, 2));
+                    if (!current.contains("Kicked")) {
+                        clientTableModel.setValueAt(statusText, i, 2);
+                    }
+                    break;
+                }
+            }
+            updateOnlineClientCount();
         });
     }
 
     public void removeClient(String ip) {
-        SwingUtilities.invokeLater(() -> {
-            for (int i = 0; i < clientTableModel.getRowCount(); i++) {
-                if (clientTableModel.getValueAt(i, 0).equals(ip)) {
-                    clientTableModel.removeRow(i);
-                    break;
-                }
+        // Giữ nguyên dòng và tên tài khoản, chỉ chuyển trạng thái sang Offline (chấm xám)
+        markClientStatus(ip, "Offline");
+    }
+
+    private void updateOnlineClientCount() {
+        int online = 0;
+        for (int i = 0; i < clientTableModel.getRowCount(); i++) {
+            String st = String.valueOf(clientTableModel.getValueAt(i, 2));
+            if (st.contains("Online") || st.contains("Connected") || st.contains("Logged In")) {
+                online++;
             }
-            lblStatClients.setText("Clients online: " + clientTableModel.getRowCount());
-        });
+        }
+        lblStatClients.setText("Clients online: " + online);
     }
 
     public void refreshUserFiles(String username) {

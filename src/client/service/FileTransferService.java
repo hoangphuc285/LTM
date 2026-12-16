@@ -375,6 +375,7 @@ public class FileTransferService {
             long startTime = System.currentTimeMillis();
             long totalRead = task.getResumeOffset();
             boolean stoppedByUser = false;
+            IOException streamError = null;
 
             try (FileInputStream in = new FileInputStream(localFile);
                  OutputStream out = dc.socket.getOutputStream()) {
@@ -404,6 +405,8 @@ public class FileTransferService {
                     task.updateProgress(totalRead, speed);
                 }
                 out.flush();
+            } catch (IOException ex) {
+                streamError = ex;
             } finally {
                 dc.socket.close();
             }
@@ -411,6 +414,19 @@ public class FileTransferService {
             if (stoppedByUser) {
                 sendAbortAndDrain();
                 return false;
+            }
+
+            // Nếu ghi socket bị ngắt giữa chừng (vd: Server đóng data socket do vượt Quota 552), đọc phản hồi từ Server để lấy mã lỗi chính xác
+            if (streamError != null) {
+                try {
+                    FTPResponse serverErr = connection.readResponse();
+                    if (serverErr != null && !serverErr.isSuccess()) {
+                        task.setErrorMessage(FTPErrorExplainer.explain(serverErr));
+                        task.setStatus(TransferStatus.FAILED);
+                        return false;
+                    }
+                } catch (Exception ignored) {}
+                throw streamError;
             }
 
             FTPResponse response = connection.readResponse();

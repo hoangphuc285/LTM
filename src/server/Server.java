@@ -6,6 +6,8 @@ import java.io.OutputStreamWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -20,10 +22,11 @@ public class Server {
     private ServerSocket serverSocket;
     private ExecutorService clientPool;
     private final AtomicInteger activeClientCount = new AtomicInteger(0);
+    private final Map<String, ClientSession> activeSessions = new ConcurrentHashMap<>();
     private boolean isRunning = false;
 
     private static final String CONFIG_PATH = "config/users.conf";
-    private static final String STORAGE_PATH = "storage";
+    public static final String DEFAULT_STORAGE_PATH = "src/server/storage";
 
     public Server(int port, ServerGUI gui) {
         this(port, gui, null, null);
@@ -33,7 +36,7 @@ public class Server {
         this.port = port;
         this.gui = gui;
         this.userManager = (userManager != null) ? userManager : new UserManager(CONFIG_PATH);
-        this.fileManager = (fileManager != null) ? fileManager : new FileManager(STORAGE_PATH);
+        this.fileManager = (fileManager != null) ? fileManager : new FileManager(DEFAULT_STORAGE_PATH);
     }
 
     public void start() {
@@ -77,7 +80,11 @@ public class Server {
                 gui.addClient(clientIp);
                 activeClientCount.incrementAndGet();
 
-                ClientSession session = new ClientSession(clientSocket, userManager, fileManager, gui, clientIp, activeClientCount::decrementAndGet);
+                ClientSession session = new ClientSession(clientSocket, userManager, fileManager, gui, clientIp, () -> {
+                    activeSessions.remove(clientIp);
+                    activeClientCount.decrementAndGet();
+                });
+                activeSessions.put(clientIp, session);
                 clientPool.submit(session);
             }
         } catch (IOException e) {
@@ -91,9 +98,23 @@ public class Server {
         }
     }
 
+    public boolean kickClient(String clientIp) {
+        if (clientIp == null) return false;
+        ClientSession session = activeSessions.remove(clientIp);
+        if (session != null) {
+            session.forceDisconnect("421 Ngat ket noi cuong che boi quan tri vien.");
+            return true;
+        }
+        return false;
+    }
+
     public void stop() {
         isRunning = false;
         try {
+            for (ClientSession s : activeSessions.values()) {
+                s.forceDisconnect("421 Server dang dung hoat dong.");
+            }
+            activeSessions.clear();
             if (serverSocket != null && !serverSocket.isClosed()) {
                 serverSocket.close();
             }

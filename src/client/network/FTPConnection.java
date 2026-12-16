@@ -22,9 +22,14 @@ public class FTPConnection {
     private SSLContext clientSslContext;
 
     private Consumer<String> logListener;
+    private Consumer<String> disconnectListener;
 
     public void setLogListener(Consumer<String> logListener) {
         this.logListener = logListener;
+    }
+
+    public void setDisconnectListener(Consumer<String> disconnectListener) {
+        this.disconnectListener = disconnectListener;
     }
 
     private void log(String message) {
@@ -166,7 +171,11 @@ public class FTPConnection {
         String line = reader.readLine();
         if (line == null) {
             log("Lỗi: Kết nối bị ngắt từ Server.");
-            return new FTPResponse(500, "Kết nối bị ngắt từ Server");
+            closeQuietly();
+            if (disconnectListener != null) {
+                disconnectListener.accept("Máy chủ đã đóng kết nối (bị quản trị viên ngắt hoặc Server dừng).");
+            }
+            return new FTPResponse(421, "Kết nối bị ngắt từ Server");
         }
 
         FTPResponse firstLineResponse = FTPResponseParser.parse(line);
@@ -182,10 +191,23 @@ public class FTPConnection {
                     break;
                 }
             }
-            return new FTPResponse(firstLineResponse.getCode(), fullMessage.toString());
+            FTPResponse multiResp = new FTPResponse(firstLineResponse.getCode(), fullMessage.toString());
+            if (multiResp.getCode() == 421) {
+                closeQuietly();
+                if (disconnectListener != null) {
+                    disconnectListener.accept(multiResp.getMessage());
+                }
+            }
+            return multiResp;
         }
 
         log("Phản hồi: " + line);
+        if (firstLineResponse.getCode() == 421 && connected) {
+            closeQuietly();
+            if (disconnectListener != null) {
+                disconnectListener.accept(firstLineResponse.getMessage());
+            }
+        }
         return firstLineResponse;
     }
 
