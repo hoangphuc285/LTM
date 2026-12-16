@@ -412,7 +412,7 @@ public class MainFrame extends JFrame {
                         transferService = new FileTransferService(mainConnection);
                         transferService.setActiveMode(btnModeToggle.isSelected());
                         directoryService = new DirectoryService(mainConnection);
-                        transferManager = new TransferManager(3, host, port, user, pass);
+                        transferManager = new TransferManager(mainConnection, host, port);
                         transferManager.setActiveMode(btnModeToggle.isSelected());
                         transferManager.setUseTls(loginPanel.isUseTls());
 

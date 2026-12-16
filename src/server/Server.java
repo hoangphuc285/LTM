@@ -23,6 +23,7 @@ public class Server {
     private ExecutorService clientPool;
     private final AtomicInteger activeClientCount = new AtomicInteger(0);
     private final Map<String, ClientSession> activeSessions = new ConcurrentHashMap<>();
+    private final Map<String, String> onlineUserToIp = new ConcurrentHashMap<>();
     private boolean isRunning = false;
 
     private static final String CONFIG_PATH = "config/users.conf";
@@ -80,7 +81,7 @@ public class Server {
                 gui.addClient(clientIp);
                 activeClientCount.incrementAndGet();
 
-                ClientSession session = new ClientSession(clientSocket, userManager, fileManager, gui, clientIp, () -> {
+                ClientSession session = new ClientSession(clientSocket, userManager, fileManager, gui, clientIp, this, () -> {
                     activeSessions.remove(clientIp);
                     activeClientCount.decrementAndGet();
                 });
@@ -96,6 +97,29 @@ public class Server {
                 clientPool.shutdownNow();
             }
         }
+    }
+
+    public synchronized boolean tryAcquireUserLogin(String username, String clientIp) {
+        if (username == null) return false;
+        if ("anonymous".equalsIgnoreCase(username.trim())) {
+            return true;
+        }
+        String key = username.trim().toLowerCase();
+        if (onlineUserToIp.containsKey(key)) {
+            return false;
+        }
+        onlineUserToIp.put(key, clientIp);
+        return true;
+    }
+
+    public void releaseUserLogin(String username, String clientIp) {
+        if (username == null) return;
+        onlineUserToIp.remove(username.trim().toLowerCase(), clientIp);
+    }
+
+    public boolean isUserOnline(String username) {
+        if (username == null) return false;
+        return onlineUserToIp.containsKey(username.trim().toLowerCase());
     }
 
     public boolean kickClient(String clientIp) {

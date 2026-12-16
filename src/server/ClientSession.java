@@ -25,6 +25,7 @@ public class ClientSession implements Runnable {
     private final ServerGUI gui;
     private final String clientIp;
     private final String clientHostOnly;
+    private final Server server;
     private final Runnable onSessionEnd;
 
     private BufferedReader reader;
@@ -50,15 +51,20 @@ public class ClientSession implements Runnable {
     private boolean useActiveMode = false;
 
     public ClientSession(Socket socket, UserManager userManager, FileManager fileManager, ServerGUI gui, String clientIp) {
-        this(socket, userManager, fileManager, gui, clientIp, null);
+        this(socket, userManager, fileManager, gui, clientIp, null, null);
     }
 
     public ClientSession(Socket socket, UserManager userManager, FileManager fileManager, ServerGUI gui, String clientIp, Runnable onSessionEnd) {
+        this(socket, userManager, fileManager, gui, clientIp, null, onSessionEnd);
+    }
+
+    public ClientSession(Socket socket, UserManager userManager, FileManager fileManager, ServerGUI gui, String clientIp, Server server, Runnable onSessionEnd) {
         this.clientSocket = socket;
         this.userManager = userManager;
         this.fileManager = fileManager;
         this.gui = gui;
         this.clientIp = clientIp;
+        this.server = server;
         this.clientHostOnly = (clientIp != null && clientIp.contains(":"))
                 ? clientIp.substring(0, clientIp.indexOf(':'))
                 : clientIp;
@@ -210,6 +216,12 @@ public class ClientSession implements Runnable {
                     return true;
                 }
                 if (userManager.authenticate(pendingUser, argument)) {
+                    if (server != null && !server.tryAcquireUserLogin(pendingUser, clientIp)) {
+                        gui.log("Client [" + clientIp + "] bị từ chối đăng nhập '" + pendingUser + "' vì tài khoản đang Online ở phiên khác.");
+                        sendResponse("530 Tai khoan '" + pendingUser + "' dang duoc su dung o noi khac. Khong the dang nhap dong thoi!");
+                        pendingUser = null;
+                        return true;
+                    }
                     userManager.recordLoginSuccess(clientHostOnly);
                     currentUser = pendingUser;
                     isLoggedIn = true;
@@ -1006,6 +1018,9 @@ public class ClientSession implements Runnable {
             if (clientSocket != null && !clientSocket.isClosed()) clientSocket.close();
         } catch (IOException ignored) {
         } finally {
+            if (server != null && currentUser != null) {
+                server.releaseUserLogin(currentUser, clientIp);
+            }
             if (onSessionEnd != null) {
                 onSessionEnd.run();
             }

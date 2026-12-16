@@ -35,6 +35,7 @@ public class SearchDialog extends JDialog {
     private final String pass;
     private final String currentPath;
     private final boolean useTls;
+    private final FTPConnection sharedConnection;
 
     private AtomicBoolean isSearching = new AtomicBoolean(false);
     private FTPConnection activeConn = null;
@@ -47,7 +48,12 @@ public class SearchDialog extends JDialog {
     }
 
     public SearchDialog(Frame parent, String host, int port, String user, String pass, String currentPath, boolean useTls) {
+        this(parent, null, host, port, user, pass, currentPath, useTls);
+    }
+
+    public SearchDialog(Frame parent, FTPConnection sharedConnection, String host, int port, String user, String pass, String currentPath, boolean useTls) {
         super(parent, "Tìm kiếm tập tin trên Máy chủ (Remote Search)", false);
+        this.sharedConnection = sharedConnection;
         this.host = host;
         this.port = port;
         this.user = user;
@@ -145,24 +151,36 @@ public class SearchDialog extends JDialog {
         lblStatus.setText("Đang tìm kiếm \"" + keyword + "\" ...");
 
         new Thread(() -> {
+            boolean usingShared = (sharedConnection != null && sharedConnection.isConnected());
             try {
-                activeConn = new FTPConnection();
-                activeConn.connect(host, port);
-                if (useTls) {
-                    activeConn.upgradeToTLS();
+                FTPConnection searchConn;
+                if (usingShared) {
+                    searchConn = sharedConnection;
+                } else {
+                    activeConn = new FTPConnection();
+                    activeConn.connect(host, port);
+                    if (useTls) {
+                        activeConn.upgradeToTLS();
+                    }
+                    FTPResponse uResp = activeConn.sendCommand(FTPCommand.USER, user);
+                    if (uResp.getCode() != 331 && !uResp.isSuccess()) {
+                        throw new IllegalStateException(FTPErrorExplainer.explainLoginError(uResp, user));
+                    }
+                    FTPResponse pResp = activeConn.sendCommand(FTPCommand.PASS, pass);
+                    if (!pResp.isSuccess()) {
+                        throw new IllegalStateException(FTPErrorExplainer.explainLoginError(pResp, user));
+                    }
+                    activeConn.negotiateCapabilities();
+                    searchConn = activeConn;
                 }
-                FTPResponse uResp = activeConn.sendCommand(FTPCommand.USER, user);
-                if (uResp.getCode() != 331 && !uResp.isSuccess()) {
-                    throw new IllegalStateException(FTPErrorExplainer.explainLoginError(uResp, user));
-                }
-                FTPResponse pResp = activeConn.sendCommand(FTPCommand.PASS, pass);
-                if (!pResp.isSuccess()) {
-                    throw new IllegalStateException(FTPErrorExplainer.explainLoginError(pResp, user));
-                }
-                activeConn.negotiateCapabilities();
 
                 boolean recursive = chkRecursive.isSelected();
-                searchInDirectory(activeConn, currentPath, keyword.toLowerCase(), recursive);
+                synchronized (searchConn) {
+                    searchInDirectory(searchConn, currentPath, keyword.toLowerCase(), recursive);
+                    if (usingShared) {
+                        searchConn.sendCommand(FTPCommand.CWD, currentPath);
+                    }
+                }
 
                 SwingUtilities.invokeLater(() -> {
                     lblStatus.setText("Tìm kiếm hoàn tất. Tìm thấy " + tableModel.getRowCount() + " kết quả.");
@@ -176,7 +194,10 @@ public class SearchDialog extends JDialog {
                     btnStop.setEnabled(false);
                 });
             } finally {
-                if (activeConn != null) activeConn.disconnect();
+                if (!usingShared && activeConn != null) {
+                    activeConn.disconnect();
+                }
+                activeConn = null;
                 isSearching.set(false);
             }
         }).start();

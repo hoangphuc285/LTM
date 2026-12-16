@@ -462,6 +462,16 @@ public class ServerGUI extends JFrame {
 
     public void updateClientUser(String ip, String username) {
         SwingUtilities.invokeLater(() -> {
+            // Xóa dòng Offline cũ của cùng username để không bị lặp nhiều dòng cho 1 tài khoản
+            for (int i = clientTableModel.getRowCount() - 1; i >= 0; i--) {
+                String rowIp = String.valueOf(clientTableModel.getValueAt(i, 0));
+                String rowUser = String.valueOf(clientTableModel.getValueAt(i, 1));
+                String rowStatus = String.valueOf(clientTableModel.getValueAt(i, 2));
+                if (!rowIp.equals(ip) && username.equals(rowUser) && rowStatus.contains("Offline")) {
+                    clientTableModel.removeRow(i);
+                }
+            }
+
             for (int i = 0; i < clientTableModel.getRowCount(); i++) {
                 if (clientTableModel.getValueAt(i, 0).equals(ip)) {
                     clientTableModel.setValueAt(username, i, 1);

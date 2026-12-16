@@ -426,31 +426,27 @@ public class TransferController {
 
     public void startDownloadFolderTask(String remoteFullFolderPath, File localFolder) {
         new Thread(() -> {
-            FTPConnection helperConn = new FTPConnection();
+            FTPConnection conn = mainConnFn.get();
+            if (conn == null || !conn.isConnected()) {
+                logFn.accept("Chưa kết nối tới máy chủ để tải thư mục.");
+                return;
+            }
             try {
-                helperConn.connect(loginPanel.getHost(), loginPanel.getPort());
-                if (loginPanel.isUseTls()) {
-                    helperConn.upgradeToTLS();
+                logFn.accept("Bắt đầu quét và tải về toàn bộ thư mục: " + remoteFullFolderPath);
+                synchronized (conn) {
+                    String prevDir = "/";
+                    FTPResponse pwdRes = conn.sendCommand(FTPCommand.PWD, null);
+                    if (pwdRes.isSuccess() && pwdRes.getMessage() != null) {
+                        int q1 = pwdRes.getMessage().indexOf('"');
+                        int q2 = pwdRes.getMessage().lastIndexOf('"');
+                        if (q1 != -1 && q2 > q1) prevDir = pwdRes.getMessage().substring(q1 + 1, q2);
+                    }
+                    downloadFolderRecursive(conn, remoteFullFolderPath, localFolder);
+                    conn.sendCommand(FTPCommand.CWD, prevDir);
                 }
-                FTPResponse uResp = helperConn.sendCommand(FTPCommand.USER, loginPanel.getUsername());
-                if (uResp.getCode() != 331 && !uResp.isSuccess()) {
-                    logFn.accept("Lỗi xác thực khi tải thư mục: " + FTPErrorExplainer.explainLoginError(uResp, loginPanel.getUsername()));
-                    return;
-                }
-                FTPResponse pResp = helperConn.sendCommand(FTPCommand.PASS, loginPanel.getPassword());
-                if (!pResp.isSuccess()) {
-                    logFn.accept("Lỗi xác thực khi tải thư mục: " + FTPErrorExplainer.explainLoginError(pResp, loginPanel.getUsername()));
-                    return;
-                }
-                helperConn.negotiateCapabilities();
-
-                logFn.accept("Bắt đầu tải về toàn bộ thư mục: " + remoteFullFolderPath);
-                downloadFolderRecursive(helperConn, remoteFullFolderPath, localFolder);
                 logFn.accept("Đã xếp hàng đợi tải về thư mục: " + remoteFullFolderPath);
             } catch (Exception e) {
                 logFn.accept("Lỗi tải về thư mục đệ quy: " + FTPErrorExplainer.explainException(loginPanel.getHost(), loginPanel.getPort(), e));
-            } finally {
-                helperConn.disconnect();
             }
         }).start();
     }
@@ -573,6 +569,7 @@ public class TransferController {
 
         SearchDialog dialog = new SearchDialog(
                 owner,
+                mainConnFn.get(),
                 loginPanel.getHost(),
                 loginPanel.getPort(),
                 loginPanel.getUsername(),

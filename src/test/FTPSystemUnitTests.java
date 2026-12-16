@@ -12,6 +12,7 @@ import client.service.SiteManagerService;
 import server.ClientSession;
 import server.FTPCommandParser;
 import server.FileManager;
+import server.Server;
 import server.TLSContextFactory;
 import server.UserManager;
 
@@ -53,6 +54,7 @@ public class FTPSystemUnitTests {
         testSiteManagerAesAndTlsFlag();
         testServerTLSContextInit();
         testErrorExplainerMessages();
+        testSingleSessionPerAccount();
 
         System.out.println("==========================================");
         System.out.println("ALL " + passed + " UNIT TEST SUITES PASSED!");
@@ -224,7 +226,20 @@ public class FTPSystemUnitTests {
         assertTrue(eQuota.contains("Storage Quota"), "Explain quota error");
         String eConn = FTPErrorExplainer.explainException("127.0.0.1", 2121, new java.net.ConnectException("Connection refused"));
         assertTrue(eConn.contains("FTP Server chưa được khởi động"), "Explain connection refused");
+        String eDup = FTPErrorExplainer.explainLoginError(new FTPResponse(530, "Tai khoan 'user01' dang duoc su dung o noi khac. Khong the dang nhap dong thoi!"), "user01");
+        assertTrue(eDup.contains("không cho phép truy cập đồng thời"), "Explain concurrent login block");
         passed++;
         System.out.println("[PASS] testErrorExplainerMessages");
+    }
+
+    private static void testSingleSessionPerAccount() {
+        Server s = new Server(2121, null);
+        assertTrue(s.tryAcquireUserLogin("user01", "127.0.0.1:50001"), "First login user01 succeeds");
+        assertTrue(!s.tryAcquireUserLogin("user01", "127.0.0.1:50002"), "Concurrent login user01 blocked");
+        assertTrue(s.tryAcquireUserLogin("user02", "127.0.0.1:50003"), "Different account user02 succeeds");
+        s.releaseUserLogin("user01", "127.0.0.1:50001");
+        assertTrue(s.tryAcquireUserLogin("user01", "127.0.0.1:50004"), "Login user01 after disconnect succeeds");
+        passed++;
+        System.out.println("[PASS] testSingleSessionPerAccount");
     }
 }

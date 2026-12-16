@@ -26,6 +26,10 @@ public class FTPErrorExplainer {
                     + "Chi tiết từ máy chủ: " + rawMsg;
         }
         if (code == 530) {
+            if (lower.contains("dong thoi") || lower.contains("noi khac") || lower.contains("already logged in")) {
+                return "Tài khoản '" + username + "' hiện đang đăng nhập ở một nơi khác.\n"
+                        + "Hệ thống không cho phép truy cập đồng thời vào cùng một tài khoản.";
+            }
             if (lower.contains("khong ton tai") || lower.contains("not found") || lower.contains("unknown user")) {
                 return "Sai tài khoản: Tên đăng nhập '" + username + "' không tồn tại trên máy chủ.\n"
                         + "Gợi ý: Kiểm tra lại tên tài khoản hoặc chọn chế độ 'Ẩn danh'.";

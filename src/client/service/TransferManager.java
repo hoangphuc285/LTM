@@ -16,6 +16,7 @@ import java.util.concurrent.Executors;
 public class TransferManager {
     private final ExecutorService threadPool;
     private final List<TransferTask> taskList;
+    private final FTPConnection sharedConnection;
     private final String host;
     private final int port;
     private final String username;
@@ -23,9 +24,20 @@ public class TransferManager {
     private volatile boolean activeMode = false;
     private volatile boolean useTls = false;
 
+    public TransferManager(FTPConnection sharedConnection, String host, int port) {
+        this.threadPool = Executors.newSingleThreadExecutor();
+        this.taskList = Collections.synchronizedList(new ArrayList<>());
+        this.sharedConnection = sharedConnection;
+        this.host = host;
+        this.port = port;
+        this.username = null;
+        this.password = null;
+    }
+
     public TransferManager(int maxConcurrentTransfers, String host, int port, String username, String password) {
         this.threadPool = Executors.newFixedThreadPool(maxConcurrentTransfers);
         this.taskList = Collections.synchronizedList(new ArrayList<>());
+        this.sharedConnection = null;
         this.host = host;
         this.port = port;
         this.username = username;
@@ -49,6 +61,12 @@ public class TransferManager {
         if (task.getStatus() == TransferStatus.CANCELLED || task.getStatus() == TransferStatus.PAUSED) {
             return;
         }
+
+        if (sharedConnection != null) {
+            executeOnSharedConnection(task);
+            return;
+        }
+
         FTPConnection workerConnection = new FTPConnection();
         try {
             workerConnection.connect(host, port);
@@ -73,29 +91,7 @@ public class TransferManager {
                 workerConnection.sendCommand(FTPCommand.CWD, targetDir);
             }
 
-            FileTransferService transferService = new FileTransferService(workerConnection);
-            transferService.setActiveMode(activeMode);
-
-            if (task.isAutoResumeOnStart()) {
-                task.setAutoResumeOnStart(false);
-                if (task.getType() == TransferTask.Type.DOWNLOAD) {
-                    long localLen = task.getLocalFile().exists() ? task.getLocalFile().length() : 0;
-                    task.setResumeOffset(localLen);
-                } else {
-                    long remoteLen = transferService.getRemoteFileSize(task.getRemoteFileName());
-                    if (remoteLen > 0 && remoteLen < task.getLocalFile().length()) {
-                        task.setResumeOffset(remoteLen);
-                    } else {
-                        task.setResumeOffset(0);
-                    }
-                }
-            }
-
-            if (task.getType() == TransferTask.Type.UPLOAD) {
-                transferService.uploadFileWithProgress(task);
-            } else if (task.getType() == TransferTask.Type.DOWNLOAD) {
-                transferService.downloadFileWithProgress(task);
-            }
+            runTransfer(workerConnection, task);
         } catch (Exception e) {
             if (task.getStatus() != TransferStatus.PAUSED && task.getStatus() != TransferStatus.CANCELLED) {
                 task.setErrorMessage(FTPErrorExplainer.explainException(host, port, e));
@@ -103,6 +99,73 @@ public class TransferManager {
             }
         } finally {
             workerConnection.disconnect();
+        }
+    }
+
+    private void executeOnSharedConnection(TransferTask task) {
+        if (!sharedConnection.isConnected()) {
+            task.setErrorMessage("Chưa kết nối tới máy chủ FTP.");
+            task.setStatus(TransferStatus.FAILED);
+            return;
+        }
+
+        synchronized (sharedConnection) {
+            String previousDir = "/";
+            try {
+                FTPResponse pwdRes = sharedConnection.sendCommand(FTPCommand.PWD, null);
+                if (pwdRes.isSuccess() && pwdRes.getMessage() != null) {
+                    String msg = pwdRes.getMessage();
+                    int q1 = msg.indexOf('"');
+                    int q2 = msg.lastIndexOf('"');
+                    if (q1 != -1 && q2 > q1) {
+                        previousDir = msg.substring(q1 + 1, q2);
+                    }
+                }
+
+                String targetDir = task.getRemoteParentDir();
+                if (targetDir != null && !targetDir.isEmpty() && !targetDir.equals(previousDir)) {
+                    sharedConnection.sendCommand(FTPCommand.CWD, targetDir);
+                }
+
+                runTransfer(sharedConnection, task);
+            } catch (Exception e) {
+                if (task.getStatus() != TransferStatus.PAUSED && task.getStatus() != TransferStatus.CANCELLED) {
+                    task.setErrorMessage(FTPErrorExplainer.explainException(host, port, e));
+                    task.setStatus(TransferStatus.FAILED);
+                }
+            } finally {
+                try {
+                    if (sharedConnection.isConnected() && previousDir != null) {
+                        sharedConnection.sendCommand(FTPCommand.CWD, previousDir);
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void runTransfer(FTPConnection conn, TransferTask task) throws Exception {
+        FileTransferService transferService = new FileTransferService(conn);
+        transferService.setActiveMode(activeMode);
+
+        if (task.isAutoResumeOnStart()) {
+            task.setAutoResumeOnStart(false);
+            if (task.getType() == TransferTask.Type.DOWNLOAD) {
+                long localLen = task.getLocalFile().exists() ? task.getLocalFile().length() : 0;
+                task.setResumeOffset(localLen);
+            } else {
+                long remoteLen = transferService.getRemoteFileSize(task.getRemoteFileName());
+                if (remoteLen > 0 && remoteLen < task.getLocalFile().length()) {
+                    task.setResumeOffset(remoteLen);
+                } else {
+                    task.setResumeOffset(0);
+                }
+            }
+        }
+
+        if (task.getType() == TransferTask.Type.UPLOAD) {
+            transferService.uploadFileWithProgress(task);
+        } else if (task.getType() == TransferTask.Type.DOWNLOAD) {
+            transferService.downloadFileWithProgress(task);
         }
     }
 
@@ -117,9 +180,6 @@ public class TransferManager {
         }
     }
 
-    /**
-     * Tạm dừng nếu đang chạy/chờ, hoặc Tiếp tục nếu đang tạm dừng (tự động REST resume)
-     */
     public boolean pauseOrResumeTaskById(String taskId) {
         TransferTask task = findTaskById(taskId);
         if (task == null) return false;
@@ -136,9 +196,6 @@ public class TransferManager {
         return false;
     }
 
-    /**
-     * Thử lại tác vụ bị lỗi hoặc đã hủy
-     */
     public boolean retryTaskById(String taskId) {
         TransferTask task = findTaskById(taskId);
         if (task == null) return false;
