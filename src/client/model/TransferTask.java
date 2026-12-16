@@ -16,6 +16,8 @@ public class TransferTask {
     private TransferStatus status;
     private String errorMessage;
     private long resumeOffset = 0; // Offset cho lệnh REST (Resume dở dang)
+    private String checksum;
+    private String integrityStatus = "-";
 
     // Interface lắng nghe sự thay đổi tiến độ / trạng thái
     public interface TransferListener {
@@ -58,6 +60,15 @@ public class TransferTask {
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
     public long getResumeOffset() { return resumeOffset; }
     public void setResumeOffset(long resumeOffset) { this.resumeOffset = resumeOffset; }
+    public String getChecksum() { return checksum; }
+    public void setChecksum(String checksum) { this.checksum = checksum; }
+    public String getIntegrityStatus() { return integrityStatus; }
+    public void setIntegrityStatus(String integrityStatus) {
+        this.integrityStatus = integrityStatus;
+        if (listener != null) {
+            listener.onProgressUpdate(this);
+        }
+    }
     public void setListener(TransferListener listener) { this.listener = listener; }
 
     // Tính phần trăm % hoàn thành

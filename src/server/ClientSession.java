@@ -203,6 +203,7 @@ public class ClientSession implements Runnable {
                 if (dirToDelete.exists() && dirToDelete.isDirectory() && deleteRecursively(dirToDelete)) {
                     gui.log("Client [" + clientIp + "] đã xóa thư mục: " + argument);
                     gui.refreshUserFiles(currentUser);
+                    gui.refreshUsersTable();
                     sendResponse("250 Directory removed.");
                 } else {
                     sendResponse("550 Remove directory failed.");
@@ -228,6 +229,27 @@ public class ClientSession implements Runnable {
                 File sizeFile = getFileInCurrentDir(argument);
                 if (sizeFile.exists() && sizeFile.isFile()) {
                     sendResponse("213 " + sizeFile.length());
+                } else {
+                    sendResponse("550 File not found.");
+                }
+                break;
+
+            case "XSHA256":
+            case "XMD5":
+                if (!isLoggedIn) { sendResponse(FTPResponse.R_530_NOT_LOGGED_IN); break; }
+                if (argument == null || argument.trim().isEmpty()) {
+                    sendResponse("501 Syntax error in parameters or arguments.");
+                    break;
+                }
+                File hashTarget = getFileInCurrentDir(argument.trim());
+                if (hashTarget.exists() && hashTarget.isFile()) {
+                    try {
+                        String alg = "XSHA256".equals(command) ? "SHA-256" : "MD5";
+                        String hash = fileManager.computeFileChecksum(hashTarget, alg);
+                        sendResponse("213 " + hash);
+                    } catch (IOException ex) {
+                        sendResponse("550 Failed to compute checksum: " + ex.getMessage());
+                    }
                 } else {
                     sendResponse("550 File not found.");
                 }
@@ -279,8 +301,24 @@ public class ClientSession implements Runnable {
                 sendResponse("226 Transfer complete.");
                 break;
 
+            case "QUOT":
+                if (!isLoggedIn) { sendResponse(FTPResponse.R_530_NOT_LOGGED_IN); break; }
+                long qUsed = fileManager.getUserUsedSpace(currentUser);
+                long qLimit = userManager.getUserQuotaBytes(currentUser);
+                sendResponse("213 " + qUsed + ";" + qLimit);
+                break;
+
             case "STOR":
                 if (!isLoggedIn) { sendResponse(FTPResponse.R_530_NOT_LOGGED_IN); break; }
+                long quotaLimit = userManager.getUserQuotaBytes(currentUser);
+                long usedBefore = fileManager.getUserUsedSpace(currentUser);
+                if (quotaLimit > 0 && usedBefore >= quotaLimit) {
+                    restOffset = 0;
+                    gui.log("Client [" + clientIp + "] bị từ chối upload '" + argument + "' do vượt hạn mức Quota (" + usedBefore + "/" + quotaLimit + " bytes).");
+                    sendResponse("552 Exceeded storage allocation. Quota limit reached.");
+                    break;
+                }
+
                 File uploadFile = getFileInCurrentDir(argument);
                 if (uploadFile.getParentFile() != null && !uploadFile.getParentFile().exists()) {
                     uploadFile.getParentFile().mkdirs();
@@ -288,20 +326,38 @@ public class ClientSession implements Runnable {
                 long appendOffset = restOffset;
                 restOffset = 0;
                 sendResponse("150 Ok to send data.");
+                boolean quotaExceeded = false;
+                long writtenBytes = 0;
                 try (Socket dataSocket = passiveServerSocket.accept();
                      InputStream is = dataSocket.getInputStream();
                      FileOutputStream fos = new FileOutputStream(uploadFile, appendOffset > 0)) {
                     byte[] buffer = new byte[8192];
                     int len;
                     while ((len = is.read(buffer)) != -1) {
+                        if (quotaLimit > 0 && (usedBefore + writtenBytes + len) > quotaLimit) {
+                            quotaExceeded = true;
+                            break;
+                        }
                         fos.write(buffer, 0, len);
+                        writtenBytes += len;
                     }
                     fos.flush();
                 }
-                gui.log("Client [" + clientIp + "] đã tải lên tập tin: " + argument + (appendOffset > 0 ? " (tiếp tục từ byte " + appendOffset + ")" : ""));
-                gui.refreshUserFiles(currentUser);
-                DBConnection.logTransfer(currentUser, clientIp, "UPLOAD", argument, uploadFile.length());
-                sendResponse("226 Transfer complete.");
+                if (quotaExceeded) {
+                    if (appendOffset == 0 && uploadFile.exists()) {
+                        uploadFile.delete();
+                    }
+                    gui.log("Client [" + clientIp + "] upload '" + argument + "' bị hủy giữa chừng do vượt hạn mức Quota!");
+                    gui.refreshUserFiles(currentUser);
+                    gui.refreshUsersTable();
+                    sendResponse("552 Requested file action aborted. Exceeded storage allocation.");
+                } else {
+                    gui.log("Client [" + clientIp + "] đã tải lên tập tin: " + argument + (appendOffset > 0 ? " (tiếp tục từ byte " + appendOffset + ")" : ""));
+                    gui.refreshUserFiles(currentUser);
+                    gui.refreshUsersTable();
+                    DBConnection.logTransfer(currentUser, clientIp, "UPLOAD", argument, uploadFile.length());
+                    sendResponse("226 Transfer complete.");
+                }
                 break;
 
             case "DELE":
@@ -310,6 +366,7 @@ public class ClientSession implements Runnable {
                 if (fileToDelete.exists() && fileToDelete.isFile() && fileToDelete.delete()) {
                     gui.log("Client [" + clientIp + "] đã xóa tập tin: " + argument);
                     gui.refreshUserFiles(currentUser);
+                    gui.refreshUsersTable();
                     sendResponse("250 File deleted.");
                 } else {
                     sendResponse("550 Delete file failed.");

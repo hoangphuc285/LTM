@@ -54,6 +54,44 @@ public class FileTransferService {
         return -1;
     }
 
+    public String getRemoteSha256(String remoteFileName) {
+        try {
+            FTPResponse res = connection.sendCommand(FTPCommand.XSHA256, remoteFileName);
+            if (res.getCode() == 213 && res.getMessage() != null) {
+                return res.getMessage().trim();
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private boolean verifyIntegrity(TransferTask task) {
+        try {
+            task.setIntegrityStatus("Dang kiem tra...");
+            String localHash = ChecksumUtil.computeSHA256(task.getLocalFile());
+            String remoteHash = getRemoteSha256(task.getRemotePath());
+
+            if (remoteHash == null || remoteHash.isEmpty()) {
+                task.setChecksum(localHash);
+                task.setIntegrityStatus("Bo qua (Server cu)");
+                return true;
+            }
+
+            if (localHash.equalsIgnoreCase(remoteHash)) {
+                task.setChecksum(localHash);
+                task.setIntegrityStatus("Khop (SHA-256)");
+                return true;
+            } else {
+                task.setChecksum(localHash);
+                task.setIntegrityStatus("LOI: Sai lech!");
+                task.setErrorMessage("Kiểm tra toàn vẹn SHA-256 thất bại (Local != Remote).");
+                return false;
+            }
+        } catch (Exception e) {
+            task.setIntegrityStatus("Loi kiem tra");
+            return true; // Không chặn kết quả nếu không đọc được checksum cục bộ
+        }
+    }
+
     public List<FTPFile> listFiles() throws IOException {
         Socket dataSocket = openDataSocket();
         connection.sendCommand("LIST", null);
@@ -196,8 +234,13 @@ public class FileTransferService {
 
         FTPResponse response = connection.readResponse();
         if (response.isSuccess()) {
-            task.setStatus(TransferStatus.COMPLETED);
-            return true;
+            if (verifyIntegrity(task)) {
+                task.setStatus(TransferStatus.COMPLETED);
+                return true;
+            } else {
+                task.setStatus(TransferStatus.FAILED);
+                return false;
+            }
         } else {
             task.setStatus(TransferStatus.FAILED);
             task.setErrorMessage(response.getMessage());
@@ -260,8 +303,13 @@ public class FileTransferService {
 
         FTPResponse response = connection.readResponse();
         if (response.isSuccess()) {
-            task.setStatus(TransferStatus.COMPLETED);
-            return true;
+            if (verifyIntegrity(task)) {
+                task.setStatus(TransferStatus.COMPLETED);
+                return true;
+            } else {
+                task.setStatus(TransferStatus.FAILED);
+                return false;
+            }
         } else {
             task.setStatus(TransferStatus.FAILED);
             task.setErrorMessage(response.getMessage());

@@ -516,7 +516,10 @@ public class MainFrame extends JFrame {
             public void onStatusChange(TransferTask t) {
                 transferPanel.updateTask(t);
                 if (t.getStatus() == TransferStatus.COMPLETED) {
-                    appendLog("Tải lên hoàn tất: " + t.getLocalFile().getName());
+                    String hashNote = (t.getChecksum() != null && t.getChecksum().length() >= 12)
+                            ? " [SHA-256: " + t.getChecksum().substring(0, 12) + "... - " + t.getIntegrityStatus() + "]"
+                            : "";
+                    appendLog("Tải lên hoàn tất: " + t.getLocalFile().getName() + hashNote);
                     transferPanel.updateProgress(100, "Upload hoàn tất: " + t.getLocalFile().getName());
                     refreshRemoteFiles();
                 } else if (t.getStatus() == TransferStatus.FAILED) {
@@ -666,7 +669,10 @@ public class MainFrame extends JFrame {
             public void onStatusChange(TransferTask t) {
                 transferPanel.updateTask(t);
                 if (t.getStatus() == TransferStatus.COMPLETED) {
-                    appendLog("Tải xuống hoàn tất: " + remoteFileName);
+                    String hashNote = (t.getChecksum() != null && t.getChecksum().length() >= 12)
+                            ? " [SHA-256: " + t.getChecksum().substring(0, 12) + "... - " + t.getIntegrityStatus() + "]"
+                            : "";
+                    appendLog("Tải xuống hoàn tất: " + remoteFileName + hashNote);
                     transferPanel.updateProgress(100, "Download hoàn tất: " + remoteFileName);
                     localFilePanel.loadDirectory(localDest.getParentFile());
                 } else if (t.getStatus() == TransferStatus.FAILED) {

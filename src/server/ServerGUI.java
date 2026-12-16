@@ -36,6 +36,7 @@ public class ServerGUI extends JFrame {
     ) { @Override public boolean isCellEditable(int r, int c) { return false; } };
     private final JTable userTable = new JTable(userTableModel);
     private final JButton btnAddUser    = new JButton("Them User");
+    private final JButton btnSetQuota   = new JButton("Dat Han muc (Quota)");
     private final JButton btnDeleteUser = new JButton("Xoa User");
 
     // Tab 3: File Storage Table
@@ -60,6 +61,7 @@ public class ServerGUI extends JFrame {
 
     private Server serverInstance;
     private final FileManager fileManager = new FileManager("storage");
+    private final UserManager userManager = new UserManager("config/users.conf");
     private long serverStartTime = 0;
     private javax.swing.Timer uptimeTimer;
     private int transferCount = 0;
@@ -134,6 +136,7 @@ public class ServerGUI extends JFrame {
         p.add(new JScrollPane(userTable), BorderLayout.CENTER);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         actions.add(btnAddUser);
+        actions.add(btnSetQuota);
         actions.add(btnDeleteUser);
         p.add(actions, BorderLayout.SOUTH);
         return p;
@@ -206,10 +209,44 @@ public class ServerGUI extends JFrame {
         btnAddUser.addActionListener(e -> {
             String u = JOptionPane.showInputDialog(this, "Nhập tên tài khoản mới:");
             if (u != null && !u.trim().isEmpty()) {
-                String pwd = JOptionPane.showInputDialog(this, "Nhập mật khẩu cho " + u + ":");
+                String pwd = JOptionPane.showInputDialog(this, "Nhập mật khẩu cho " + u.trim() + ":");
                 if (pwd != null) {
-                    userTableModel.addRow(new Object[]{u.trim(), "Đọc / Ghi / Xóa", "storage/" + u.trim(), "1000 MB"});
-                    log("Quản trị viên đã tạo tài khoản người dùng: " + u);
+                    String quotaStr = JOptionPane.showInputDialog(this,
+                            "Nhập hạn mức dung lượng (MB) cho " + u.trim() + " (-1 để Không giới hạn):", "500");
+                    long quotaBytes = UserManager.DEFAULT_QUOTA_BYTES;
+                    if (quotaStr != null) {
+                        try {
+                            long mb = Long.parseLong(quotaStr.trim());
+                            quotaBytes = (mb <= 0) ? -1L : mb * 1024L * 1024L;
+                        } catch (NumberFormatException ignored) {}
+                    }
+                    userManager.registerUser(u.trim(), pwd, quotaBytes);
+                    refreshUsersTable();
+                    log("Quản trị viên đã tạo tài khoản người dùng: " + u.trim());
+                }
+            }
+        });
+
+        btnSetQuota.addActionListener(e -> {
+            int r = userTable.getSelectedRow();
+            if (r == -1) {
+                JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 tài khoản để đặt hạn mức!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            String u = (String) userTableModel.getValueAt(r, 0);
+            long currentQuota = userManager.getUserQuotaBytes(u);
+            String defaultVal = (currentQuota <= 0) ? "-1" : String.valueOf(currentQuota / (1024L * 1024L));
+            String input = JOptionPane.showInputDialog(this,
+                    "Nhập hạn mức mới (MB) cho tài khoản '" + u + "'\n(Nhập -1 hoặc 0 để Không giới hạn):", defaultVal);
+            if (input != null) {
+                try {
+                    long mb = Long.parseLong(input.trim());
+                    long newQuota = (mb <= 0) ? -1L : mb * 1024L * 1024L;
+                    userManager.setUserQuotaBytes(u, newQuota);
+                    refreshUsersTable();
+                    log("Đã cập nhật hạn mức Quota cho [" + u + "]: " + (newQuota <= 0 ? "Không giới hạn" : mb + " MB"));
+                } catch (NumberFormatException ex) {
+                    JOptionPane.showMessageDialog(this, "Giá trị MB không hợp lệ!", "Lỗi", JOptionPane.ERROR_MESSAGE);
                 }
             }
         });
@@ -218,7 +255,8 @@ public class ServerGUI extends JFrame {
             int r = userTable.getSelectedRow();
             if (r != -1) {
                 String u = (String) userTableModel.getValueAt(r, 0);
-                userTableModel.removeRow(r);
+                userManager.deleteUser(u);
+                refreshUsersTable();
                 log("Quản trị viên đã xóa tài khoản người dùng: " + u);
             }
         });
@@ -230,16 +268,30 @@ public class ServerGUI extends JFrame {
     }
 
     private void initDefaultUsers() {
-        userTableModel.addRow(new Object[]{"user01", "Đọc / Ghi / Xóa", "storage/user01", "Không giới hạn"});
-        userTableModel.addRow(new Object[]{"user02", "Đọc / Ghi / Xóa", "storage/user02", "500 MB"});
-        userTableModel.addRow(new Object[]{"anonymous", "Chỉ đọc", "storage/anonymous", "200 MB"});
+        refreshUsersTable();
+    }
+
+    public void refreshUsersTable() {
+        SwingUtilities.invokeLater(() -> {
+            userTableModel.setRowCount(0);
+            java.util.Map<String, Long> users = userManager.getAllUsersWithQuota();
+            for (java.util.Map.Entry<String, Long> entry : users.entrySet()) {
+                String u = entry.getKey();
+                long quota = entry.getValue();
+                long used = fileManager.getUserUsedSpace(u);
+                String usedStr = client.model.FTPFile.formatSize(used);
+                String quotaStr = (quota <= 0) ? "Không giới hạn" : client.model.FTPFile.formatSize(quota);
+                String perm = "anonymous".equalsIgnoreCase(u) ? "Chỉ đọc / Giới hạn" : "Đọc / Ghi / Xóa";
+                userTableModel.addRow(new Object[]{u, perm, "storage/" + u, usedStr + " / " + quotaStr});
+            }
+        });
     }
 
     private void toggleServer() {
         if (serverInstance == null || !serverInstance.isRunning()) {
             int port = 2121;
             try { port = Integer.parseInt(txtPort.getText().trim()); } catch (Exception ignored) {}
-            serverInstance = new Server(port, this);
+            serverInstance = new Server(port, this, userManager, fileManager);
             new Thread(() -> serverInstance.start()).start();
 
             btnStartStop.setText("Dung Server");

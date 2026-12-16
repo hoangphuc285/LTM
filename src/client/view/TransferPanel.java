@@ -40,7 +40,7 @@ public class TransferPanel extends JPanel {
         setPreferredSize(new Dimension(0, 175));
 
         String[] columns = {"Ma", "Loai", "Tap tin", "Duong dan tu xa",
-                "Kich thuoc", "Tien do", "Toc do", "ETA", "Trang thai"};
+                "Kich thuoc", "Tien do", "Toc do", "ETA", "Toan ven", "Trang thai"};
         queueTableModel = new DefaultTableModel(columns, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
@@ -55,14 +55,18 @@ public class TransferPanel extends JPanel {
         queueTable.getColumnModel().getColumn(4).setPreferredWidth(80);
         queueTable.getColumnModel().getColumn(5).setPreferredWidth(90);
         queueTable.getColumnModel().getColumn(6).setPreferredWidth(85);
-        queueTable.getColumnModel().getColumn(7).setPreferredWidth(70);
-        queueTable.getColumnModel().getColumn(8).setPreferredWidth(100);
+        queueTable.getColumnModel().getColumn(7).setPreferredWidth(65);
+        queueTable.getColumnModel().getColumn(8).setPreferredWidth(115);
+        queueTable.getColumnModel().getColumn(9).setPreferredWidth(100);
 
         // Dang ky Progress Bar Renderer cho cot 5 (Tien do)
         queueTable.getColumnModel().getColumn(5).setCellRenderer(new ProgressBarRenderer());
 
-        // Dang ky Status Renderer to mau cho cot 8 (Trang thai)
-        queueTable.getColumnModel().getColumn(8).setCellRenderer(new StatusColorRenderer());
+        // Dang ky Integrity Renderer cho cot 8 (Toan ven)
+        queueTable.getColumnModel().getColumn(8).setCellRenderer(new IntegrityColorRenderer());
+
+        // Dang ky Status Renderer to mau cho cot 9 (Trang thai)
+        queueTable.getColumnModel().getColumn(9).setCellRenderer(new StatusColorRenderer());
 
         add(new JScrollPane(queueTable), BorderLayout.CENTER);
 
@@ -147,10 +151,10 @@ public class TransferPanel extends JPanel {
             setValue(progress);
             setString(progress + "%");
 
-            // Lay trang thai tu cot 8 cung hang de to mau phu hop
+            // Lay trang thai tu cot 9 cung hang de to mau phu hop
             String statusStr = "";
             try {
-                Object sv = table.getModel().getValueAt(r, 8);
+                Object sv = table.getModel().getValueAt(r, 9);
                 if (sv != null) statusStr = sv.toString();
             } catch (Exception ignored) {}
 
@@ -158,6 +162,32 @@ public class TransferPanel extends JPanel {
                     || statusStr.contains("that bai");
             setForeground(StatusColors.forProgressBar(progress, hasError));
             return this;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Renderer: To mau o Toan ven (SHA-256)
+    // ------------------------------------------------------------------
+    private static class IntegrityColorRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value,
+                                                       boolean isSelected, boolean hasFocus,
+                                                       int r, int c) {
+            JLabel lbl = (JLabel) super.getTableCellRendererComponent(
+                    table, value, isSelected, hasFocus, r, c);
+            lbl.setHorizontalAlignment(SwingConstants.CENTER);
+            if (!isSelected && value != null) {
+                String s = value.toString();
+                if (s.contains("Khop"))
+                    lbl.setForeground(AppColors.success());
+                else if (s.contains("LOI") || s.contains("Sai"))
+                    lbl.setForeground(AppColors.error());
+                else if (s.contains("Dang"))
+                    lbl.setForeground(AppColors.accent());
+                else
+                    lbl.setForeground(AppColors.textSecondary());
+            }
+            return lbl;
         }
     }
 
@@ -210,6 +240,7 @@ public class TransferPanel extends JPanel {
                     (int) task.getProgressPercentage(),
                     "-",
                     task.getETA(),
+                    task.getIntegrityStatus(),
                     formatStatus(task.getStatus())
             });
             updateOverallProgress();
@@ -227,7 +258,8 @@ public class TransferPanel extends JPanel {
                 queueTableModel.setValueAt((int) task.getProgressPercentage(), row, 5);
                 queueTableModel.setValueAt(FTPFile.formatSpeed(task.getSpeedBytesPerSec()), row, 6);
                 queueTableModel.setValueAt(task.getETA(), row, 7);
-                queueTableModel.setValueAt(formatStatus(task.getStatus()), row, 8);
+                queueTableModel.setValueAt(task.getIntegrityStatus(), row, 8);
+                queueTableModel.setValueAt(formatStatus(task.getStatus()), row, 9);
             }
             updateOverallProgress();
         });
@@ -264,7 +296,7 @@ public class TransferPanel extends JPanel {
         for (int i = 0; i < total; i++) {
             Object pVal = queueTableModel.getValueAt(i, 5);
             if (pVal instanceof Number n) sum += n.intValue();
-            String st = (String) queueTableModel.getValueAt(i, 8);
+            String st = (String) queueTableModel.getValueAt(i, 9);
             if (st != null && st.contains("Hoan tat")) completed++;
         }
         int avg = sum / total;
@@ -275,7 +307,7 @@ public class TransferPanel extends JPanel {
 
     public synchronized void clearCompletedTasks() {
         for (int i = queueTableModel.getRowCount() - 1; i >= 0; i--) {
-            String st = (String) queueTableModel.getValueAt(i, 8);
+            String st = (String) queueTableModel.getValueAt(i, 9);
             if (st != null && (st.contains("Hoan tat") || st.contains("Da huy") || st.contains("Loi"))) {
                 String id = (String) queueTableModel.getValueAt(i, 0);
                 taskRowMap.remove(id);
@@ -300,7 +332,7 @@ public class TransferPanel extends JPanel {
             return;
         }
         String id = (String) queueTableModel.getValueAt(r, 0);
-        String st = (String) queueTableModel.getValueAt(r, 8);
+        String st = (String) queueTableModel.getValueAt(r, 9);
         if (st.contains("Hoan tat") || st.contains("Da huy")) {
             JOptionPane.showMessageDialog(this, "Tac vu nay da ket thuc, khong the huy!", "Thong bao", JOptionPane.INFORMATION_MESSAGE);
             return;

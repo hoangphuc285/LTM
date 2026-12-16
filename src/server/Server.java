@@ -7,6 +7,8 @@ import java.net.Socket;
 public class Server {
     private final int port;
     private final ServerGUI gui;
+    private final UserManager userManager;
+    private final FileManager fileManager;
     private ServerSocket serverSocket;
     private boolean isRunning = false;
 
@@ -14,13 +16,17 @@ public class Server {
     private static final String STORAGE_PATH = "storage";
 
     public Server(int port, ServerGUI gui) {
+        this(port, gui, null, null);
+    }
+
+    public Server(int port, ServerGUI gui, UserManager userManager, FileManager fileManager) {
         this.port = port;
         this.gui = gui;
+        this.userManager = (userManager != null) ? userManager : new UserManager(CONFIG_PATH);
+        this.fileManager = (fileManager != null) ? fileManager : new FileManager(STORAGE_PATH);
     }
 
     public void start() {
-        UserManager userManager = new UserManager(CONFIG_PATH);
-        FileManager fileManager = new FileManager(STORAGE_PATH);
 
         // Hiển thị trạng thái kết nối MySQL trực tiếp lên màn hình Server GUI
         if (userManager.isDatabaseConnected()) {

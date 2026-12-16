@@ -43,14 +43,22 @@ public class DBConnection {
             try (Connection conn = getConnection();
                  Statement stmt = conn.createStatement()) {
 
-                // Tạo bảng users
+                // Tạo bảng users (có cột quota_bytes: -1 = Không giới hạn)
                 String createUsersTable = "CREATE TABLE IF NOT EXISTS users ("
                         + "id INT AUTO_INCREMENT PRIMARY KEY, "
                         + "username VARCHAR(50) NOT NULL UNIQUE, "
                         + "password VARCHAR(255) NOT NULL, "
+                        + "quota_bytes BIGINT DEFAULT 524288000, "
                         + "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"
                         + ");";
                 stmt.executeUpdate(createUsersTable);
+
+                // Đảm bảo bảng cũ (nếu đã tồn tại trước đó) cũng có cột quota_bytes
+                try {
+                    stmt.executeUpdate("ALTER TABLE users ADD COLUMN quota_bytes BIGINT DEFAULT 524288000");
+                } catch (SQLException ignored) {
+                    // Cột đã tồn tại
+                }
 
                 // Tạo bảng transfer_logs để ghi nhật ký truyền tải file
                 String createLogsTable = "CREATE TABLE IF NOT EXISTS transfer_logs ("
@@ -67,9 +75,9 @@ public class DBConnection {
                 // Kiểm tra nếu bảng users chưa có dữ liệu thì chèn 2 tài khoản mẫu
                 ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM users");
                 if (rs.next() && rs.getInt(1) == 0) {
-                    stmt.executeUpdate("INSERT INTO users (username, password) VALUES "
-                            + "('user01', '123456'), "
-                            + "('user02', '123456')");
+                    stmt.executeUpdate("INSERT INTO users (username, password, quota_bytes) VALUES "
+                            + "('user01', '123456', -1), "
+                            + "('user02', '123456', 524288000)");
                 }
             }
 
