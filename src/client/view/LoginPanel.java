@@ -16,6 +16,7 @@ public class LoginPanel extends JPanel {
     private final JTextField userField = new JTextField("user01", 8);
     private final JPasswordField passField = new JPasswordField("123456", 8);
     private final JCheckBox chkAnonymous = new JCheckBox("Ẩn danh");
+    private final JCheckBox chkTls = new JCheckBox("FTPS (TLS)");
     private final JButton btnConnect = new JButton("Kết nối nhanh");
     private final JButton btnSiteManager = new JButton("Quan ly Site");
 
@@ -42,6 +43,7 @@ public class LoginPanel extends JPanel {
         add(new JLabel("Mật khẩu:"));
         add(passField);
         add(chkAnonymous);
+        add(chkTls);
         add(btnConnect);
         add(btnSiteManager);
 
@@ -81,12 +83,14 @@ public class LoginPanel extends JPanel {
     public String getUsername() { return userField.getText().trim(); }
     public String getPassword() { return new String(passField.getPassword()); }
     public boolean isAnonymous() { return chkAnonymous.isSelected(); }
+    public boolean isUseTls() { return chkTls.isSelected(); }
     public JButton getBtnSiteManager() { return btnSiteManager; }
 
     public void applySite(SiteProfile site) {
         if (site == null) return;
         hostField.setText(site.getHost());
         portField.setText(String.valueOf(site.getPort()));
+        chkTls.setSelected(site.isUseTls());
         chkAnonymous.setSelected(site.isAnonymous());
         if (site.isAnonymous()) {
             userField.setText("anonymous");
@@ -115,6 +119,7 @@ public class LoginPanel extends JPanel {
         hostField.setEnabled(!connected);
         portField.setEnabled(!connected);
         chkAnonymous.setEnabled(!connected);
+        chkTls.setEnabled(!connected);
         if (!chkAnonymous.isSelected()) {
             userField.setEnabled(!connected);
             passField.setEnabled(!connected);
@@ -133,6 +138,7 @@ public class LoginPanel extends JPanel {
         userField.setEnabled(!connecting);
         passField.setEnabled(!connecting);
         chkAnonymous.setEnabled(!connecting);
+        chkTls.setEnabled(!connecting);
     }
 
     public void saveRecentConnection() {

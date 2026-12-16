@@ -10,12 +10,13 @@ public class TransferTask {
     private final File localFile;
     private final String remotePath;
 
-    private long totalBytes;
-    private long transferredBytes;
-    private double speedBytesPerSec;
-    private TransferStatus status;
+    private volatile long totalBytes;
+    private volatile long transferredBytes;
+    private volatile double speedBytesPerSec;
+    private volatile TransferStatus status;
     private String errorMessage;
     private long resumeOffset = 0; // Offset cho lệnh REST (Resume dở dang)
+    private boolean autoResumeOnStart = false;
     private String checksum;
     private String integrityStatus = "-";
 
@@ -43,6 +44,18 @@ public class TransferTask {
     public Type getType() { return type; }
     public File getLocalFile() { return localFile; }
     public String getRemotePath() { return remotePath; }
+    public String getRemoteFileName() {
+        if (remotePath == null) return "";
+        int idx = remotePath.lastIndexOf('/');
+        return (idx >= 0) ? remotePath.substring(idx + 1) : remotePath;
+    }
+    public String getRemoteParentDir() {
+        if (remotePath == null) return "/";
+        int idx = remotePath.lastIndexOf('/');
+        if (idx < 0) return "/";
+        String parent = remotePath.substring(0, idx);
+        return parent.isEmpty() ? "/" : parent;
+    }
     public long getTotalBytes() { return totalBytes; }
     public void setTotalBytes(long totalBytes) { this.totalBytes = totalBytes; }
     public long getTransferredBytes() { return transferredBytes; }
@@ -60,6 +73,16 @@ public class TransferTask {
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
     public long getResumeOffset() { return resumeOffset; }
     public void setResumeOffset(long resumeOffset) { this.resumeOffset = resumeOffset; }
+    public boolean isAutoResumeOnStart() { return autoResumeOnStart; }
+    public void setAutoResumeOnStart(boolean autoResumeOnStart) { this.autoResumeOnStart = autoResumeOnStart; }
+    public void resetForRetry(long newResumeOffset) {
+        this.resumeOffset = Math.max(0, newResumeOffset);
+        this.transferredBytes = this.resumeOffset;
+        this.speedBytesPerSec = 0;
+        this.errorMessage = null;
+        this.integrityStatus = "-";
+        setStatus(TransferStatus.WAITING);
+    }
     public String getChecksum() { return checksum; }
     public void setChecksum(String checksum) { this.checksum = checksum; }
     public String getIntegrityStatus() { return integrityStatus; }

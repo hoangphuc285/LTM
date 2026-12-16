@@ -18,6 +18,8 @@ public class TransferManager {
     private final int port;
     private final String username;
     private final String password;
+    private volatile boolean activeMode = false;
+    private volatile boolean useTls = false;
 
     public TransferManager(int maxConcurrentTransfers, String host, int port, String username, String password) {
         this.threadPool = Executors.newFixedThreadPool(maxConcurrentTransfers);
@@ -28,19 +30,54 @@ public class TransferManager {
         this.password = password;
     }
 
+    public void setActiveMode(boolean activeMode) {
+        this.activeMode = activeMode;
+    }
+
+    public void setUseTls(boolean useTls) {
+        this.useTls = useTls;
+    }
+
     public void submitTask(TransferTask task) {
         taskList.add(task);
         threadPool.submit(() -> executeTask(task));
     }
 
     private void executeTask(TransferTask task) {
+        if (task.getStatus() == TransferStatus.CANCELLED || task.getStatus() == TransferStatus.PAUSED) {
+            return;
+        }
         FTPConnection workerConnection = new FTPConnection();
         try {
             workerConnection.connect(host, port);
+            if (useTls) {
+                workerConnection.upgradeToTLS();
+            }
             workerConnection.sendCommand(FTPCommand.USER, username);
             workerConnection.sendCommand(FTPCommand.PASS, password);
 
+            String targetDir = task.getRemoteParentDir();
+            if (targetDir != null && !targetDir.isEmpty() && !"/".equals(targetDir)) {
+                workerConnection.sendCommand(FTPCommand.CWD, targetDir);
+            }
+
             FileTransferService transferService = new FileTransferService(workerConnection);
+            transferService.setActiveMode(activeMode);
+
+            if (task.isAutoResumeOnStart()) {
+                task.setAutoResumeOnStart(false);
+                if (task.getType() == TransferTask.Type.DOWNLOAD) {
+                    long localLen = task.getLocalFile().exists() ? task.getLocalFile().length() : 0;
+                    task.setResumeOffset(localLen);
+                } else {
+                    long remoteLen = transferService.getRemoteFileSize(task.getRemoteFileName());
+                    if (remoteLen > 0 && remoteLen < task.getLocalFile().length()) {
+                        task.setResumeOffset(remoteLen);
+                    } else {
+                        task.setResumeOffset(0);
+                    }
+                }
+            }
 
             if (task.getType() == TransferTask.Type.UPLOAD) {
                 transferService.uploadFileWithProgress(task);
@@ -48,8 +85,10 @@ public class TransferManager {
                 transferService.downloadFileWithProgress(task);
             }
         } catch (Exception e) {
-            task.setStatus(TransferStatus.FAILED);
-            task.setErrorMessage(e.getMessage());
+            if (task.getStatus() != TransferStatus.PAUSED && task.getStatus() != TransferStatus.CANCELLED) {
+                task.setStatus(TransferStatus.FAILED);
+                task.setErrorMessage(e.getMessage());
+            }
         } finally {
             workerConnection.disconnect();
         }
@@ -60,15 +99,57 @@ public class TransferManager {
     }
 
     public void cancelTaskById(String taskId) {
-        if (taskId == null) return;
+        TransferTask task = findTaskById(taskId);
+        if (task != null) {
+            task.setStatus(TransferStatus.CANCELLED);
+        }
+    }
+
+    /**
+     * Tạm dừng nếu đang chạy/chờ, hoặc Tiếp tục nếu đang tạm dừng (tự động REST resume)
+     */
+    public boolean pauseOrResumeTaskById(String taskId) {
+        TransferTask task = findTaskById(taskId);
+        if (task == null) return false;
+        TransferStatus st = task.getStatus();
+        if (st == TransferStatus.IN_PROGRESS || st == TransferStatus.WAITING) {
+            task.setStatus(TransferStatus.PAUSED);
+            return true;
+        } else if (st == TransferStatus.PAUSED) {
+            task.setAutoResumeOnStart(true);
+            task.resetForRetry(task.getTransferredBytes());
+            threadPool.submit(() -> executeTask(task));
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Thử lại tác vụ bị lỗi hoặc đã hủy
+     */
+    public boolean retryTaskById(String taskId) {
+        TransferTask task = findTaskById(taskId);
+        if (task == null) return false;
+        TransferStatus st = task.getStatus();
+        if (st == TransferStatus.FAILED || st == TransferStatus.CANCELLED || st == TransferStatus.PAUSED) {
+            task.setAutoResumeOnStart(st == TransferStatus.PAUSED);
+            task.resetForRetry(st == TransferStatus.PAUSED ? task.getTransferredBytes() : 0);
+            threadPool.submit(() -> executeTask(task));
+            return true;
+        }
+        return false;
+    }
+
+    private TransferTask findTaskById(String taskId) {
+        if (taskId == null) return null;
         synchronized (taskList) {
             for (TransferTask task : taskList) {
                 if (taskId.equals(task.getId())) {
-                    task.setStatus(TransferStatus.CANCELLED);
-                    break;
+                    return task;
                 }
             }
         }
+        return null;
     }
 
     public List<TransferTask> getTaskList() {
@@ -79,4 +160,3 @@ public class TransferManager {
         threadPool.shutdownNow();
     }
 }
-

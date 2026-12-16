@@ -1,20 +1,45 @@
 package server;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.sql.*;
+import java.util.Properties;
 
 /**
- * Quản lý kết nối MySQL (XAMPP root, không mật khẩu)
+ * Quản lý kết nối MySQL (đọc cấu hình từ config/db.properties hoặc biến môi trường)
  * Tự động khởi tạo Database và Bảng nếu chưa có!
  */
 public class DBConnection {
-    private static final String HOST = "localhost";
-    private static final int PORT = 3306;
-    private static final String DB_NAME = "ftp_server_db";
-    private static final String USER = "root";
-    private static final String PASSWORD = ""; // XAMPP mặc định không có mật khẩu
+    private static String HOST = "localhost";
+    private static int PORT = 3306;
+    private static String DB_NAME = "ftp_server_db";
+    private static String USER = "root";
+    private static String PASSWORD = "";
 
     private static boolean initialized = false;
     private static String statusMessage = "Chưa kết nối";
+
+    static {
+        loadConfig();
+    }
+
+    private static void loadConfig() {
+        File cfg = new File("config/db.properties");
+        if (cfg.exists()) {
+            Properties p = new Properties();
+            try (FileInputStream fis = new FileInputStream(cfg)) {
+                p.load(fis);
+                HOST = p.getProperty("db.host", HOST).trim();
+                PORT = Integer.parseInt(p.getProperty("db.port", String.valueOf(PORT)).trim());
+                DB_NAME = p.getProperty("db.name", DB_NAME).trim();
+                USER = p.getProperty("db.user", USER).trim();
+                PASSWORD = p.getProperty("db.password", PASSWORD);
+            } catch (Exception ignored) {}
+        }
+        if (System.getenv("FTP_DB_HOST") != null) HOST = System.getenv("FTP_DB_HOST");
+        if (System.getenv("FTP_DB_USER") != null) USER = System.getenv("FTP_DB_USER");
+        if (System.getenv("FTP_DB_PASSWORD") != null) PASSWORD = System.getenv("FTP_DB_PASSWORD");
+    }
 
     public static String getStatusMessage() {
         return statusMessage;
@@ -43,22 +68,24 @@ public class DBConnection {
             try (Connection conn = getConnection();
                  Statement stmt = conn.createStatement()) {
 
-                // Tạo bảng users (có cột quota_bytes: -1 = Không giới hạn)
+                // Tạo bảng users (có cột quota_bytes và permissions)
                 String createUsersTable = "CREATE TABLE IF NOT EXISTS users ("
                         + "id INT AUTO_INCREMENT PRIMARY KEY, "
                         + "username VARCHAR(50) NOT NULL UNIQUE, "
                         + "password VARCHAR(255) NOT NULL, "
                         + "quota_bytes BIGINT DEFAULT 524288000, "
+                        + "permissions VARCHAR(10) DEFAULT 'RWD', "
                         + "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"
                         + ");";
                 stmt.executeUpdate(createUsersTable);
 
-                // Đảm bảo bảng cũ (nếu đã tồn tại trước đó) cũng có cột quota_bytes
+                // Đảm bảo bảng cũ (nếu đã tồn tại trước đó) cũng có cột quota_bytes và permissions
                 try {
                     stmt.executeUpdate("ALTER TABLE users ADD COLUMN quota_bytes BIGINT DEFAULT 524288000");
-                } catch (SQLException ignored) {
-                    // Cột đã tồn tại
-                }
+                } catch (SQLException ignored) {}
+                try {
+                    stmt.executeUpdate("ALTER TABLE users ADD COLUMN permissions VARCHAR(10) DEFAULT 'RWD'");
+                } catch (SQLException ignored) {}
 
                 // Tạo bảng transfer_logs để ghi nhật ký truyền tải file
                 String createLogsTable = "CREATE TABLE IF NOT EXISTS transfer_logs ("
@@ -72,12 +99,23 @@ public class DBConnection {
                         + ");";
                 stmt.executeUpdate(createLogsTable);
 
-                // Kiểm tra nếu bảng users chưa có dữ liệu thì chèn 2 tài khoản mẫu
+                // Kiểm tra nếu bảng users chưa có dữ liệu thì chèn 2 tài khoản mẫu (mật khẩu đã băm PBKDF2)
                 ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM users");
                 if (rs.next() && rs.getInt(1) == 0) {
-                    stmt.executeUpdate("INSERT INTO users (username, password, quota_bytes) VALUES "
-                            + "('user01', '123456', -1), "
-                            + "('user02', '123456', 524288000)");
+                    String h1 = UserManager.hashPassword("123456");
+                    String h2 = UserManager.hashPassword("123456");
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO users (username, password, quota_bytes, permissions) VALUES (?, ?, ?, ?), (?, ?, ?, ?)")) {
+                        ps.setString(1, "user01");
+                        ps.setString(2, h1);
+                        ps.setLong(3, -1L);
+                        ps.setString(4, "RWD");
+                        ps.setString(5, "user02");
+                        ps.setString(6, h2);
+                        ps.setLong(7, 524288000L);
+                        ps.setString(8, "RWD");
+                        ps.executeUpdate();
+                    }
                 }
             }
 

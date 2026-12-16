@@ -104,6 +104,7 @@ public class SiteManagerDialog extends JDialog {
                 SiteProfile sel = siteList.getSelectedValue();
                 if (sel != null) {
                     nameField.setText(sel.getName());
+                    cmbProtocol.setSelectedIndex(sel.isUseTls() ? 1 : 0);
                     hostField.setText(sel.getHost());
                     portField.setText(String.valueOf(sel.getPort()));
                     cmbLogonType.setSelectedIndex(sel.isAnonymous() ? 1 : 0);
@@ -127,7 +128,7 @@ public class SiteManagerDialog extends JDialog {
             if (sel != null) {
                 SiteProfile dup = new SiteProfile(String.valueOf(System.currentTimeMillis()),
                         sel.getName() + " (Bản sao)", sel.getHost(), sel.getPort(),
-                        sel.getUsername(), sel.getPassword(), sel.isAnonymous());
+                        sel.getUsername(), sel.getPassword(), sel.isAnonymous(), sel.isUseTls());
                 listModel.addElement(dup);
                 siteList.setSelectedValue(dup, true);
             }
@@ -151,6 +152,7 @@ public class SiteManagerDialog extends JDialog {
                 } catch (Exception ex) {
                     sel.setPort(2121);
                 }
+                sel.setUseTls(cmbProtocol.getSelectedIndex() == 1);
                 sel.setAnonymous(cmbLogonType.getSelectedIndex() == 1);
                 sel.setUsername(userField.getText().trim());
                 sel.setPassword(new String(passField.getPassword()));

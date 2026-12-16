@@ -37,6 +37,7 @@ public class ServerGUI extends JFrame {
     private final JTable userTable = new JTable(userTableModel);
     private final JButton btnAddUser    = new JButton("Them User");
     private final JButton btnSetQuota   = new JButton("Dat Han muc (Quota)");
+    private final JButton btnSetPerms   = new JButton("Phan quyen (R/W/D)");
     private final JButton btnDeleteUser = new JButton("Xoa User");
 
     // Tab 3: File Storage Table
@@ -137,6 +138,7 @@ public class ServerGUI extends JFrame {
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         actions.add(btnAddUser);
         actions.add(btnSetQuota);
+        actions.add(btnSetPerms);
         actions.add(btnDeleteUser);
         p.add(actions, BorderLayout.SOUTH);
         return p;
@@ -251,6 +253,30 @@ public class ServerGUI extends JFrame {
             }
         });
 
+        btnSetPerms.addActionListener(e -> {
+            int r = userTable.getSelectedRow();
+            if (r == -1) {
+                JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 tài khoản để phân quyền!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            String u = (String) userTableModel.getValueAt(r, 0);
+            if ("anonymous".equalsIgnoreCase(u)) {
+                JOptionPane.showMessageDialog(this, "Tài khoản anonymous luôn cố định quyền Chỉ đọc (R).", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            String currentPerms = userManager.getUserPermissions(u);
+            String[] choices = {"RWD (Đọc / Ghi / Xóa)", "RW (Đọc / Ghi)", "R (Chỉ đọc)"};
+            String sel = (String) JOptionPane.showInputDialog(this,
+                    "Chọn quyền cho tài khoản '" + u + "' (Hiện tại: " + currentPerms + "):",
+                    "Phân quyền người dùng", JOptionPane.QUESTION_MESSAGE, null, choices, choices[0]);
+            if (sel != null) {
+                String code = sel.split("\\s+")[0];
+                userManager.setUserPermissions(u, code);
+                refreshUsersTable();
+                log("Đã cập nhật quyền cho [" + u + "]: " + code);
+            }
+        });
+
         btnDeleteUser.addActionListener(e -> {
             int r = userTable.getSelectedRow();
             if (r != -1) {
@@ -281,8 +307,13 @@ public class ServerGUI extends JFrame {
                 long used = fileManager.getUserUsedSpace(u);
                 String usedStr = client.model.FTPFile.formatSize(used);
                 String quotaStr = (quota <= 0) ? "Không giới hạn" : client.model.FTPFile.formatSize(quota);
-                String perm = "anonymous".equalsIgnoreCase(u) ? "Chỉ đọc / Giới hạn" : "Đọc / Ghi / Xóa";
-                userTableModel.addRow(new Object[]{u, perm, "storage/" + u, usedStr + " / " + quotaStr});
+                String permCode = userManager.getUserPermissions(u);
+                String permDisplay = switch (permCode) {
+                    case "RWD" -> "RWD (Đọc / Ghi / Xóa)";
+                    case "RW"  -> "RW (Đọc / Ghi)";
+                    default    -> "R (Chỉ đọc)";
+                };
+                userTableModel.addRow(new Object[]{u, permDisplay, "storage/" + u, usedStr + " / " + quotaStr});
             }
         });
     }

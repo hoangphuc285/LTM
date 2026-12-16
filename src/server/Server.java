@@ -1,15 +1,25 @@
 package server;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class Server {
+    public static final int MAX_CLIENTS = 20;
+
     private final int port;
     private final ServerGUI gui;
     private final UserManager userManager;
     private final FileManager fileManager;
     private ServerSocket serverSocket;
+    private ExecutorService clientPool;
+    private final AtomicInteger activeClientCount = new AtomicInteger(0);
     private boolean isRunning = false;
 
     private static final String CONFIG_PATH = "config/users.conf";
@@ -27,8 +37,6 @@ public class Server {
     }
 
     public void start() {
-
-        // Hiển thị trạng thái kết nối MySQL trực tiếp lên màn hình Server GUI
         if (userManager.isDatabaseConnected()) {
             gui.log("[OK] [MySQL] Ket noi thanh cong! Dang su dung CSDL 'ftp_server_db'.");
         } else {
@@ -36,24 +44,49 @@ public class Server {
             gui.log("[INFO] [Server] Chua bat MySQL trong XAMPP -> Dang dung danh sach user du phong.");
         }
 
+        // Khởi tạo chứng chỉ TLS cho FTPS (Explicit TLS)
+        try {
+            TLSContextFactory.getServerSSLContext();
+            gui.log("[OK] [FTPS] San sang ho tro AUTH TLS / PBSZ / PROT P.");
+        } catch (Exception e) {
+            gui.log("[CANH BAO] [FTPS] Khong the khoi tao SSLContext: " + e.getMessage());
+        }
+
+        clientPool = Executors.newFixedThreadPool(MAX_CLIENTS);
+
         try {
             serverSocket = new ServerSocket(port);
             isRunning = true;
-            gui.log("FTP Server đã khởi động thành công trên cổng " + port);
+            gui.log("FTP/FTPS Server đã khởi động trên cổng " + port + " (Tối đa " + MAX_CLIENTS + " client đồng thời)");
 
             while (isRunning && !serverSocket.isClosed()) {
                 Socket clientSocket = serverSocket.accept();
                 String clientIp = clientSocket.getInetAddress().getHostAddress() + ":" + clientSocket.getPort();
 
+                if (activeClientCount.get() >= MAX_CLIENTS) {
+                    gui.log("[CẢNH BÁO] Từ chối kết nối " + clientIp + " do đạt giới hạn " + MAX_CLIENTS + " client.");
+                    try (BufferedWriter w = new BufferedWriter(new OutputStreamWriter(clientSocket.getOutputStream(), StandardCharsets.UTF_8))) {
+                        w.write("421 Too many connections (" + MAX_CLIENTS + "), try again later.\r\n");
+                        w.flush();
+                    } catch (IOException ignored) {}
+                    try { clientSocket.close(); } catch (IOException ignored) {}
+                    continue;
+                }
+
                 gui.log("Client kết nối mới từ IP: " + clientIp);
                 gui.addClient(clientIp);
+                activeClientCount.incrementAndGet();
 
-                ClientSession session = new ClientSession(clientSocket, userManager, fileManager, gui, clientIp);
-                new Thread(session).start();
+                ClientSession session = new ClientSession(clientSocket, userManager, fileManager, gui, clientIp, activeClientCount::decrementAndGet);
+                clientPool.submit(session);
             }
         } catch (IOException e) {
             if (isRunning) {
                 gui.log("Lỗi Server: " + e.getMessage());
+            }
+        } finally {
+            if (clientPool != null && !clientPool.isShutdown()) {
+                clientPool.shutdownNow();
             }
         }
     }
@@ -63,6 +96,9 @@ public class Server {
         try {
             if (serverSocket != null && !serverSocket.isClosed()) {
                 serverSocket.close();
+            }
+            if (clientPool != null) {
+                clientPool.shutdownNow();
             }
             gui.log("FTP Server đã dừng hoạt động.");
         } catch (IOException e) {
@@ -74,4 +110,3 @@ public class Server {
         return isRunning;
     }
 }
-

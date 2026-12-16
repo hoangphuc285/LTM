@@ -6,7 +6,12 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.*;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 public class SiteManagerService {
     private static final String CONFIG_DIR = "config";
@@ -43,8 +48,9 @@ public class SiteManagerService {
                     String encPass = props.getProperty(prefix + "password", "");
                     String pass = decodePassword(encPass);
                     boolean anon = Boolean.parseBoolean(props.getProperty(prefix + "anonymous", "false"));
+                    boolean useTls = Boolean.parseBoolean(props.getProperty(prefix + "tls", "false"));
 
-                    sites.add(new SiteProfile(id, name, host, port, user, pass, anon));
+                    sites.add(new SiteProfile(id, name, host, port, user, pass, anon, useTls));
                 }
             }
         } catch (Exception e) {
@@ -76,6 +82,7 @@ public class SiteManagerService {
                 props.setProperty(prefix + "username", site.getUsername() != null ? site.getUsername() : "");
                 props.setProperty(prefix + "password", encodePassword(site.getPassword()));
                 props.setProperty(prefix + "anonymous", String.valueOf(site.isAnonymous()));
+                props.setProperty(prefix + "tls", String.valueOf(site.isUseTls()));
             }
 
             props.setProperty("site.ids", idsBuilder.toString());
@@ -88,17 +95,53 @@ public class SiteManagerService {
         }
     }
 
+    private static final String AES_PREFIX = "AES:";
+    private static final int GCM_IV_LENGTH = 12;
+    private static final int GCM_TAG_BITS = 128;
+
+    private static SecretKeySpec getAesKey() throws Exception {
+        String seed = System.getProperty("user.name", "ftp-client") + "|LapTrinhMang-AES-Key-2026";
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        byte[] keyBytes = Arrays.copyOf(sha.digest(seed.getBytes(StandardCharsets.UTF_8)), 16);
+        return new SecretKeySpec(keyBytes, "AES");
+    }
+
     private static String encodePassword(String pass) {
         if (pass == null || pass.isEmpty()) return "";
-        return Base64.getEncoder().encodeToString(pass.getBytes(StandardCharsets.UTF_8));
+        try {
+            byte[] iv = new byte[GCM_IV_LENGTH];
+            new SecureRandom().nextBytes(iv);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, getAesKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+            byte[] encrypted = cipher.doFinal(pass.getBytes(StandardCharsets.UTF_8));
+            byte[] combined = new byte[iv.length + encrypted.length];
+            System.arraycopy(iv, 0, combined, 0, iv.length);
+            System.arraycopy(encrypted, 0, combined, iv.length, encrypted.length);
+            return AES_PREFIX + Base64.getEncoder().encodeToString(combined);
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private static String decodePassword(String encPass) {
         if (encPass == null || encPass.isEmpty()) return "";
+        if (encPass.startsWith(AES_PREFIX)) {
+            try {
+                byte[] combined = Base64.getDecoder().decode(encPass.substring(AES_PREFIX.length()));
+                byte[] iv = Arrays.copyOfRange(combined, 0, GCM_IV_LENGTH);
+                byte[] cipherText = Arrays.copyOfRange(combined, GCM_IV_LENGTH, combined.length);
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.DECRYPT_MODE, getAesKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+                return new String(cipher.doFinal(cipherText), StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+        // Tương thích ngược với file cấu hình cũ lưu Base64
         try {
             return new String(Base64.getDecoder().decode(encPass), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            return encPass; // Fallback nếu chuỗi không phải base64
+            return encPass;
         }
     }
 }

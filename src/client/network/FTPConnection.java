@@ -1,11 +1,14 @@
 package client.network;
 
+import javax.net.ssl.*;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.cert.X509Certificate;
 import java.util.function.Consumer;
 
 public class FTPConnection {
@@ -13,8 +16,11 @@ public class FTPConnection {
     private BufferedReader reader;
     private BufferedWriter writer;
     private boolean connected = false;
+    private boolean tlsEnabled = false;
+    private boolean dataProtectionEnabled = false;
+    private boolean supportsMlsd = false;
+    private SSLContext clientSslContext;
 
-    // Listener để ghi nhật ký lệnh Client-side
     private Consumer<String> logListener;
 
     public void setLogListener(Consumer<String> logListener) {
@@ -30,15 +36,110 @@ public class FTPConnection {
     public synchronized FTPResponse connect(String host, int port) throws IOException {
         log("Trạng thái: Đang kết nối tới " + host + ":" + port + " ...");
         controlSocket = new Socket(host, port);
-        controlSocket.setSoTimeout(15000); // 15 giây timeout
-        reader = new BufferedReader(new InputStreamReader(controlSocket.getInputStream()));
-        writer = new BufferedWriter(new OutputStreamWriter(controlSocket.getOutputStream()));
+        controlSocket.setSoTimeout(15000);
+        initStreams();
         connected = true;
+        tlsEnabled = false;
+        dataProtectionEnabled = false;
+        supportsMlsd = false;
 
         FTPResponse welcome = readResponse();
         log("Trạng thái: Kết nối thành công, đang chờ phản hồi từ máy chủ.");
         return welcome;
     }
+
+    private void initStreams() throws IOException {
+        reader = new BufferedReader(new InputStreamReader(controlSocket.getInputStream(), StandardCharsets.UTF_8));
+        writer = new BufferedWriter(new OutputStreamWriter(controlSocket.getOutputStream(), StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Nâng cấp kênh điều khiển sang FTPS (Explicit TLS: AUTH TLS -> TLS Handshake -> PBSZ 0 -> PROT P)
+     */
+    public synchronized boolean upgradeToTLS() throws IOException {
+        FTPResponse authResp = sendCommand(FTPCommand.AUTH, "TLS");
+        if (authResp.getCode() != 234) {
+            throw new IOException("Server không hỗ trợ AUTH TLS: " + authResp.getMessage());
+        }
+        try {
+            SSLContext ctx = getOrCreateTrustingSSLContext();
+            String host = controlSocket.getInetAddress().getHostAddress();
+            int port = controlSocket.getPort();
+            SSLSocket sslSocket = (SSLSocket) ctx.getSocketFactory().createSocket(controlSocket, host, port, true);
+            sslSocket.setUseClientMode(true);
+            sslSocket.setSoTimeout(15000);
+            sslSocket.startHandshake();
+
+            this.controlSocket = sslSocket;
+            this.tlsEnabled = true;
+            initStreams();
+            log("[FTPS] Kênh điều khiển đã mã hóa TLS (" + sslSocket.getSession().getCipherSuite() + ").");
+
+            FTPResponse pbszResp = sendCommand(FTPCommand.PBSZ, "0");
+            FTPResponse protResp = sendCommand(FTPCommand.PROT, "P");
+            this.dataProtectionEnabled = pbszResp.isSuccess() && protResp.isSuccess();
+            if (dataProtectionEnabled) {
+                log("[FTPS] Kênh dữ liệu đã bật bảo vệ mã hóa (PROT P).");
+            }
+            return true;
+        } catch (Exception e) {
+            throw new IOException("Lỗi bắt tay TLS (AUTH TLS): " + e.getMessage(), e);
+        }
+    }
+
+    private SSLContext getOrCreateTrustingSSLContext() throws Exception {
+        if (clientSslContext != null) return clientSslContext;
+        TrustManager[] trustAll = new TrustManager[]{
+                new X509TrustManager() {
+                    @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                    @Override public void checkClientTrusted(X509Certificate[] certs, String authType) {}
+                    @Override public void checkServerTrusted(X509Certificate[] certs, String authType) {}
+                }
+        };
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(null, trustAll, new java.security.SecureRandom());
+        clientSslContext = ctx;
+        return clientSslContext;
+    }
+
+    public Socket wrapDataSocketIfProtected(Socket rawSocket, String host, int port) throws IOException {
+        if (!tlsEnabled || !dataProtectionEnabled) {
+            return rawSocket;
+        }
+        try {
+            SSLContext ctx = getOrCreateTrustingSSLContext();
+            SSLSocket sslData = (SSLSocket) ctx.getSocketFactory().createSocket(rawSocket, host, port, true);
+            sslData.setUseClientMode(true);
+            sslData.setSoTimeout(30000);
+            sslData.startHandshake();
+            return sslData;
+        } catch (Exception e) {
+            try { rawSocket.close(); } catch (IOException ignored) {}
+            throw new IOException("Lỗi mã hóa TLS trên kênh dữ liệu: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Đàm phán chuẩn FTP: FEAT & OPTS UTF8 ON
+     */
+    public synchronized void negotiateCapabilities() {
+        try {
+            FTPResponse featResp = sendCommand(FTPCommand.FEAT, null);
+            if (featResp.isSuccess() && featResp.getMessage() != null) {
+                String msg = featResp.getMessage().toUpperCase();
+                supportsMlsd = msg.contains("MLSD");
+                if (msg.contains("UTF8")) {
+                    sendCommand(FTPCommand.OPTS, "UTF8 ON");
+                }
+            }
+        } catch (Exception ignored) {
+            supportsMlsd = false;
+        }
+    }
+
+    public boolean isTlsEnabled() { return tlsEnabled; }
+    public boolean isDataProtectionEnabled() { return dataProtectionEnabled; }
+    public boolean isSupportsMlsd() { return supportsMlsd; }
 
     public synchronized FTPResponse sendCommand(String command, String argument) throws IOException {
         if (!connected) {
@@ -73,10 +174,11 @@ public class FTPConnection {
         if (line.length() >= 4 && line.charAt(3) == '-') {
             StringBuilder fullMessage = new StringBuilder(firstLineResponse.getMessage());
             log("Phản hồi: " + line);
+            String endPrefix = firstLineResponse.getCode() + " ";
             while ((line = reader.readLine()) != null) {
                 fullMessage.append("\n").append(line);
                 log("Phản hồi: " + line);
-                if (line.matches("^" + firstLineResponse.getCode() + " .*")) {
+                if (line.startsWith(endPrefix)) {
                     break;
                 }
             }
@@ -104,10 +206,18 @@ public class FTPConnection {
         try { if (writer != null) writer.close(); } catch (IOException ignored) {}
         try { if (controlSocket != null) controlSocket.close(); } catch (IOException ignored) {}
         connected = false;
+        tlsEnabled = false;
+        dataProtectionEnabled = false;
     }
 
     public boolean isConnected() {
         return connected && controlSocket != null && !controlSocket.isClosed();
     }
-}
 
+    public String getLocalHostAddress() {
+        if (controlSocket != null && controlSocket.getLocalAddress() != null) {
+            return controlSocket.getLocalAddress().getHostAddress();
+        }
+        return "127.0.0.1";
+    }
+}

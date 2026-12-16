@@ -33,6 +33,8 @@ public class TransferPanel extends JPanel {
     private final JMenuItem menuRemove      = new JMenuItem("Xoa khoi danh sach");
 
     private Consumer<String> onCancelTaskCallback;
+    private Consumer<String> onPauseResumeTaskCallback;
+    private Consumer<String> onRetryTaskCallback;
 
     public TransferPanel() {
         setLayout(new BorderLayout(5, 5));
@@ -111,6 +113,8 @@ public class TransferPanel extends JPanel {
         ActionListener cancelAction = e -> cancelSelectedTask();
         btnCancelSelected.addActionListener(cancelAction);
         menuCancel.addActionListener(cancelAction);
+        btnPauseResume.addActionListener(e -> pauseOrResumeSelectedTask());
+        btnRetry.addActionListener(e -> retrySelectedTask());
 
         menuRemove.addActionListener(e -> {
             int r = queueTable.getSelectedRow();
@@ -340,6 +344,28 @@ public class TransferPanel extends JPanel {
         if (onCancelTaskCallback != null) onCancelTaskCallback.accept(id);
     }
 
+    private void pauseOrResumeSelectedTask() {
+        int r = queueTable.getSelectedRow();
+        if (r == -1) {
+            JOptionPane.showMessageDialog(this, "Vui long chon tac vu can tam dung / tiep tuc!", "Thong bao", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String id = (String) queueTableModel.getValueAt(r, 0);
+        if (onPauseResumeTaskCallback != null) onPauseResumeTaskCallback.accept(id);
+    }
+
+    private void retrySelectedTask() {
+        int r = queueTable.getSelectedRow();
+        if (r == -1) {
+            JOptionPane.showMessageDialog(this, "Vui long chon tac vu can thu lai!", "Thong bao", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String id = (String) queueTableModel.getValueAt(r, 0);
+        if (onRetryTaskCallback != null) onRetryTaskCallback.accept(id);
+    }
+
     public void setOnCancelTaskCallback(Consumer<String> cb) { this.onCancelTaskCallback = cb; }
+    public void setOnPauseResumeTaskCallback(Consumer<String> cb) { this.onPauseResumeTaskCallback = cb; }
+    public void setOnRetryTaskCallback(Consumer<String> cb) { this.onRetryTaskCallback = cb; }
     public JTable getQueueTable() { return queueTable; }
 }

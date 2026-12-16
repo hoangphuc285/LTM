@@ -4,15 +4,19 @@ import javax.swing.*;
 import java.awt.*;
 
 public class FileConflictDialog extends JDialog {
-    public enum ConflictAction { OVERWRITE, SKIP, RENAME, CANCEL }
+    public enum ConflictAction { OVERWRITE, RESUME, SKIP, RENAME, CANCEL }
 
     private ConflictAction selectedAction = ConflictAction.SKIP;
     private boolean applyToAll = false;
 
     public FileConflictDialog(Window parent, String fileName, long existingSize, long newSize) {
+        this(parent, fileName, existingSize, newSize, existingSize > 0);
+    }
+
+    public FileConflictDialog(Window parent, String fileName, long existingSize, long newSize, boolean allowResume) {
         super(parent, "Xác nhận xung đột tập tin", ModalityType.APPLICATION_MODAL);
         setLayout(new BorderLayout(10, 10));
-        setSize(500, 220);
+        setSize(580, 225);
         setLocationRelativeTo(parent);
         setResizable(false);
 
@@ -31,12 +35,19 @@ public class FileConflictDialog extends JDialog {
 
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 10));
         JButton btnOverwrite = new JButton("Ghi đè (Overwrite)");
+        JButton btnResume = new JButton("Tiếp tục (Resume)");
+        btnResume.setEnabled(allowResume);
         JButton btnSkip = new JButton("Bỏ qua (Skip)");
         JButton btnRename = new JButton("Tự đổi tên");
         JButton btnCancel = new JButton("Hủy bỏ");
 
         btnOverwrite.addActionListener(e -> {
             selectedAction = ConflictAction.OVERWRITE;
+            applyToAll = chkAll.isSelected();
+            dispose();
+        });
+        btnResume.addActionListener(e -> {
+            selectedAction = ConflictAction.RESUME;
             applyToAll = chkAll.isSelected();
             dispose();
         });
@@ -56,6 +67,7 @@ public class FileConflictDialog extends JDialog {
         });
 
         btnPanel.add(btnOverwrite);
+        btnPanel.add(btnResume);
         btnPanel.add(btnSkip);
         btnPanel.add(btnRename);
         btnPanel.add(btnCancel);

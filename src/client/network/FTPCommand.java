@@ -23,6 +23,14 @@ public class FTPCommand {
     public static final String RNTO = "RNTO";
     public static final String REST = "REST";
     public static final String SITE = "SITE";
+    public static final String FEAT = "FEAT";
+    public static final String OPTS = "OPTS";
+    public static final String MLSD = "MLSD";
+    public static final String MDTM = "MDTM";
+    public static final String ABOR = "ABOR";
+    public static final String AUTH = "AUTH";
+    public static final String PBSZ = "PBSZ";
+    public static final String PROT = "PROT";
     public static final String XSHA256 = "XSHA256";
     public static final String XMD5 = "XMD5";
     public static final String QUOT = "QUOT";

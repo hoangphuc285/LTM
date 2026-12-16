@@ -8,6 +8,7 @@ public class SiteProfile {
     private String username;
     private String password;
     private boolean anonymous;
+    private boolean useTls;
 
     public SiteProfile() {
         this.id = String.valueOf(System.currentTimeMillis());
@@ -17,9 +18,14 @@ public class SiteProfile {
         this.username = "user01";
         this.password = "123456";
         this.anonymous = false;
+        this.useTls = false;
     }
 
     public SiteProfile(String id, String name, String host, int port, String username, String password, boolean anonymous) {
+        this(id, name, host, port, username, password, anonymous, false);
+    }
+
+    public SiteProfile(String id, String name, String host, int port, String username, String password, boolean anonymous, boolean useTls) {
         this.id = id;
         this.name = name;
         this.host = host;
@@ -27,6 +33,7 @@ public class SiteProfile {
         this.username = username;
         this.password = password;
         this.anonymous = anonymous;
+        this.useTls = useTls;
     }
 
     public String getId() { return id; }
@@ -49,6 +56,9 @@ public class SiteProfile {
 
     public boolean isAnonymous() { return anonymous; }
     public void setAnonymous(boolean anonymous) { this.anonymous = anonymous; }
+
+    public boolean isUseTls() { return useTls; }
+    public void setUseTls(boolean useTls) { this.useTls = useTls; }
 
     @Override
     public String toString() {

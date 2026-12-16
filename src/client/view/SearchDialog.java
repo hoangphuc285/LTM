@@ -32,6 +32,7 @@ public class SearchDialog extends JDialog {
     private final String user;
     private final String pass;
     private final String currentPath;
+    private final boolean useTls;
 
     private AtomicBoolean isSearching = new AtomicBoolean(false);
     private FTPConnection activeConn = null;
@@ -40,12 +41,17 @@ public class SearchDialog extends JDialog {
     private BiConsumer<String, Boolean> onDownloadItemCallback;
 
     public SearchDialog(Frame parent, String host, int port, String user, String pass, String currentPath) {
+        this(parent, host, port, user, pass, currentPath, false);
+    }
+
+    public SearchDialog(Frame parent, String host, int port, String user, String pass, String currentPath, boolean useTls) {
         super(parent, "Tìm kiếm tập tin trên Máy chủ (Remote Search)", false);
         this.host = host;
         this.port = port;
         this.user = user;
         this.pass = pass;
         this.currentPath = currentPath;
+        this.useTls = useTls;
 
         setSize(700, 480);
         setLocationRelativeTo(parent);
@@ -140,8 +146,12 @@ public class SearchDialog extends JDialog {
             try {
                 activeConn = new FTPConnection();
                 activeConn.connect(host, port);
+                if (useTls) {
+                    activeConn.upgradeToTLS();
+                }
                 activeConn.sendCommand(FTPCommand.USER, user);
                 activeConn.sendCommand(FTPCommand.PASS, pass);
+                activeConn.negotiateCapabilities();
 
                 boolean recursive = chkRecursive.isSelected();
                 searchInDirectory(activeConn, currentPath, keyword.toLowerCase(), recursive);
