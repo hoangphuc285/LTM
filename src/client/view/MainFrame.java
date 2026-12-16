@@ -4,6 +4,7 @@ import client.controller.TransferController;
 import client.model.FTPFile;
 import client.network.FTPCommand;
 import client.network.FTPConnection;
+import client.network.FTPErrorExplainer;
 import client.network.FTPResponse;
 import client.service.DirectoryService;
 import client.service.FileTransferService;
@@ -189,8 +190,10 @@ public class MainFrame extends JFrame {
                     if (res.isSuccess()) {
                         refreshRemoteFiles();
                     } else {
+                        String detail = FTPErrorExplainer.explain(res);
+                        appendLog("Không thể chuyển thư mục '" + targetPath + "': " + detail);
                         SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
-                                MainFrame.this, "Không thể chuyển đến thư mục: " + targetPath, "Lỗi", JOptionPane.ERROR_MESSAGE));
+                                MainFrame.this, detail, "Lỗi chuyển thư mục", JOptionPane.ERROR_MESSAGE));
                     }
                 } catch (Exception ex) {
                     showConnectionError(ex);
@@ -231,8 +234,10 @@ public class MainFrame extends JFrame {
                         if (ok) {
                             refreshRemoteFiles();
                         } else {
+                            String err = directoryService.getLastError();
+                            appendLog("Tạo thư mục thất bại: " + err);
                             SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
-                                    this, "Tạo thư mục thất bại!", "Lỗi", JOptionPane.ERROR_MESSAGE));
+                                    this, err, "Lỗi tạo thư mục", JOptionPane.ERROR_MESSAGE));
                         }
                     } catch (Exception ex) {
                         showConnectionError(ex);
@@ -262,8 +267,10 @@ public class MainFrame extends JFrame {
                         if (ok) {
                             refreshRemoteFiles();
                         } else {
+                            String err = directoryService.getLastError();
+                            appendLog("Xóa thất bại: " + err);
                             SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
-                                    this, "Xóa thất bại! (Kiểm tra quyền hoặc thư mục không rỗng)", "Lỗi", JOptionPane.ERROR_MESSAGE));
+                                    this, err, "Lỗi xóa dữ liệu", JOptionPane.ERROR_MESSAGE));
                         }
                     } catch (Exception ex) {
                         showConnectionError(ex);
@@ -290,8 +297,10 @@ public class MainFrame extends JFrame {
                         if (ok) {
                             refreshRemoteFiles();
                         } else {
+                            String err = directoryService.getLastError();
+                            appendLog("Đổi tên thất bại: " + err);
                             SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
-                                    this, "Đổi tên thất bại!", "Lỗi", JOptionPane.ERROR_MESSAGE));
+                                    this, err, "Lỗi đổi tên", JOptionPane.ERROR_MESSAGE));
                         }
                     } catch (Exception ex) {
                         showConnectionError(ex);
@@ -314,10 +323,11 @@ public class MainFrame extends JFrame {
     }
 
     private void showConnectionError(Exception ex) {
-        appendLog("Lỗi kết nối ngoại lệ: " + ex.getMessage());
+        String detail = FTPErrorExplainer.explainException(loginPanel.getHost(), loginPanel.getPort(), ex);
+        appendLog("Lỗi kết nối: " + detail);
         SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
                 this,
-                "Lỗi kết nối: " + ex.getMessage() + "\nVui lòng kiểm tra lại trạng thái Server.",
+                detail,
                 "Lỗi kết nối",
                 JOptionPane.ERROR_MESSAGE));
     }
@@ -355,7 +365,21 @@ public class MainFrame extends JFrame {
                     if (loginPanel.isUseTls()) {
                         conn.upgradeToTLS();
                     }
-                    conn.sendCommand(FTPCommand.USER, user);
+                    FTPResponse userResp = conn.sendCommand(FTPCommand.USER, user);
+                    if (userResp.getCode() != 331 && !userResp.isSuccess()) {
+                        conn.disconnect();
+                        String reason = FTPErrorExplainer.explainLoginError(userResp, user);
+                        appendLog("Đăng nhập thất bại: " + reason.replace('\n', ' '));
+                        SwingUtilities.invokeLater(() -> {
+                            loginPanel.setConnectingState(false);
+                            JOptionPane.showMessageDialog(this, reason, "Xác thực thất bại", JOptionPane.ERROR_MESSAGE);
+                            transferPanel.updateProgress(0, "Đăng nhập thất bại: " + userResp.getMessage());
+                            lblConnectionStatus.setText("Trạng thái: Đăng nhập thất bại");
+                            lblConnectionStatus.setForeground(Color.RED);
+                        });
+                        return;
+                    }
+
                     FTPResponse passResp = conn.sendCommand(FTPCommand.PASS, pass);
 
                     if (passResp.isSuccess()) {
@@ -380,24 +404,22 @@ public class MainFrame extends JFrame {
                         refreshRemoteFiles();
                     } else {
                         conn.disconnect();
+                        String reason = FTPErrorExplainer.explainLoginError(passResp, user);
+                        appendLog("Đăng nhập thất bại: " + reason.replace('\n', ' '));
                         SwingUtilities.invokeLater(() -> {
                             loginPanel.setConnectingState(false);
-                            JOptionPane.showMessageDialog(this,
-                                    "Đăng nhập thất bại!\nMã lỗi: " + passResp.getCode() + " – " + passResp.getMessage(),
-                                    "Xác thực thất bại", JOptionPane.ERROR_MESSAGE);
-                            transferPanel.updateProgress(0, "Đăng nhập thất bại.");
+                            JOptionPane.showMessageDialog(this, reason, "Xác thực thất bại", JOptionPane.ERROR_MESSAGE);
+                            transferPanel.updateProgress(0, "Đăng nhập thất bại: " + passResp.getMessage());
                             lblConnectionStatus.setText("Trạng thái: Đăng nhập thất bại");
                             lblConnectionStatus.setForeground(Color.RED);
                         });
                     }
                 } catch (Exception ex) {
-                    appendLog("Lỗi kết nối: " + ex.getMessage());
+                    String reason = FTPErrorExplainer.explainException(host, port, ex);
+                    appendLog("Lỗi kết nối: " + reason.replace('\n', ' '));
                     SwingUtilities.invokeLater(() -> {
                         loginPanel.setConnectingState(false);
-                        JOptionPane.showMessageDialog(this,
-                                "Không thể kết nối!\n" + ex.getMessage()
-                                        + "\n\nKiểm tra lại:\n  • Máy chủ/Cổng có đúng không?\n  • Server có đang hoạt động không?",
-                                "Lỗi kết nối", JOptionPane.ERROR_MESSAGE);
+                        JOptionPane.showMessageDialog(this, reason, "Lỗi kết nối", JOptionPane.ERROR_MESSAGE);
                         transferPanel.updateProgress(0, "Kết nối thất bại.");
                         lblConnectionStatus.setText("Trạng thái: Lỗi kết nối");
                         lblConnectionStatus.setForeground(Color.RED);

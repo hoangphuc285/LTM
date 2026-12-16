@@ -175,24 +175,39 @@ public class ClientSession implements Runnable {
             case "USER":
                 if (userManager.isLoginLocked(clientHostOnly)) {
                     long sec = userManager.getRemainingLockSeconds(clientHostOnly);
-                    sendResponse("421 Too many failed login attempts. Try again in " + sec + "s.");
+                    sendResponse("421 Tai khoan/IP tam khoa do dang nhap sai qua nhieu lan. Thu lai sau " + sec + "s.");
                     return true;
                 }
-                if (userManager.userExists(argument)) {
+                if (argument == null || argument.trim().isEmpty()) {
+                    sendResponse("501 Vui long nhap ten tai khoan (USER).");
+                    return true;
+                }
+                if (userManager.userExists(argument.trim())) {
                     pendingUser = argument.trim();
                     sendResponse(FTPResponse.R_331_NEED_PASS + pendingUser);
                 } else {
-                    sendResponse(FTPResponse.R_530_AUTH_FAILED);
+                    pendingUser = null;
+                    int fails = userManager.recordLoginFailure(clientHostOnly);
+                    gui.log("Client [" + clientIp + "] nhap tai khoan khong ton tai: " + argument.trim() + " (Lan " + fails + "/" + UserManager.MAX_FAILED_ATTEMPTS + ")");
+                    if (userManager.isLoginLocked(clientHostOnly)) {
+                        sendResponse("421 Tai khoan/IP tam khoa do dang nhap sai qua " + UserManager.MAX_FAILED_ATTEMPTS + " lan. Thu lai sau " + (UserManager.LOCK_DURATION_MS / 1000) + "s.");
+                    } else {
+                        sendResponse("530 Tai khoan khong ton tai (User not found).");
+                    }
                 }
                 return true;
 
             case "PASS":
                 if (userManager.isLoginLocked(clientHostOnly)) {
                     long sec = userManager.getRemainingLockSeconds(clientHostOnly);
-                    sendResponse("421 Too many failed login attempts. Try again in " + sec + "s.");
+                    sendResponse("421 Tai khoan/IP tam khoa do dang nhap sai qua nhieu lan. Thu lai sau " + sec + "s.");
                     return true;
                 }
-                if (pendingUser != null && userManager.authenticate(pendingUser, argument)) {
+                if (pendingUser == null) {
+                    sendResponse("503 Vui long gui ten tai khoan (USER) hop le truoc khi gui mat khau (PASS).");
+                    return true;
+                }
+                if (userManager.authenticate(pendingUser, argument)) {
                     userManager.recordLoginSuccess(clientHostOnly);
                     currentUser = pendingUser;
                     isLoggedIn = true;
@@ -203,11 +218,12 @@ public class ClientSession implements Runnable {
                     sendResponse(FTPResponse.R_230_LOGGED_IN);
                 } else {
                     int fails = userManager.recordLoginFailure(clientHostOnly);
-                    gui.log("Client [" + clientIp + "] đăng nhập thất bại (Lần " + fails + "/" + UserManager.MAX_FAILED_ATTEMPTS + ").");
+                    int remaining = Math.max(0, UserManager.MAX_FAILED_ATTEMPTS - fails);
+                    gui.log("Client [" + clientIp + "] sai mat khau cho tai khoan '" + pendingUser + "' (Lan " + fails + "/" + UserManager.MAX_FAILED_ATTEMPTS + ").");
                     if (userManager.isLoginLocked(clientHostOnly)) {
-                        sendResponse("421 Too many failed login attempts. Locked for " + (UserManager.LOCK_DURATION_MS / 1000) + "s.");
+                        sendResponse("421 Tai khoan/IP tam khoa " + (UserManager.LOCK_DURATION_MS / 1000) + "s do sai mat khau qua " + UserManager.MAX_FAILED_ATTEMPTS + " lan.");
                     } else {
-                        sendResponse(FTPResponse.R_530_AUTH_FAILED);
+                        sendResponse("530 Sai mat khau (Invalid password). Con " + remaining + " lan thu.");
                     }
                 }
                 return true;
@@ -367,60 +383,66 @@ public class ClientSession implements Runnable {
         switch (command) {
             case "MKD":
                 if (!userManager.canWrite(currentUser)) {
-                    sendResponse("550 Permission denied. Write access required.");
+                    sendResponse("550 Tu choi quyen: Tai khoan '" + currentUser + "' khong co quyen Ghi (W) de tao thu muc.");
                     return true;
                 }
                 File newDir = resolveSafePath(argument);
                 if (newDir == null) {
-                    sendResponse("550 Access denied: invalid path.");
+                    sendResponse("550 Tu choi truy cap: Duong dan khong hop le (Path traversal).");
                     return true;
                 }
-                if (newDir.mkdirs()) {
+                if (newDir.exists()) {
+                    sendResponse("550 Thu muc '" + argument + "' da ton tai.");
+                } else if (newDir.mkdirs()) {
                     gui.log("Client [" + clientIp + "] đã tạo thư mục: " + argument);
                     gui.refreshUserFiles(currentUser);
                     sendResponse("257 \"" + argument + "\" directory created.");
                 } else {
-                    sendResponse("550 Create directory failed.");
+                    sendResponse("550 Khong the tao thu muc '" + argument + "'.");
                 }
                 return true;
 
             case "RMD":
                 if (!userManager.canDelete(currentUser)) {
-                    sendResponse("550 Permission denied. Delete access required.");
+                    sendResponse("550 Tu choi quyen: Tai khoan '" + currentUser + "' khong co quyen Xoa (D).");
                     return true;
                 }
                 File dirToDelete = resolveSafePath(argument);
                 if (dirToDelete == null || dirToDelete.equals(getUserRootFile())) {
-                    sendResponse("550 Access denied: invalid path.");
+                    sendResponse("550 Tu choi truy cap: Duong dan khong hop le hoac khong the xoa thu muc goc.");
                     return true;
                 }
-                if (dirToDelete.exists() && dirToDelete.isDirectory() && deleteRecursively(dirToDelete)) {
+                if (!dirToDelete.exists() || !dirToDelete.isDirectory()) {
+                    sendResponse("550 Khong tim thay thu muc '" + argument + "'.");
+                } else if (deleteRecursively(dirToDelete)) {
                     gui.log("Client [" + clientIp + "] đã xóa thư mục: " + argument);
                     gui.refreshUserFiles(currentUser);
                     gui.refreshUsersTable();
                     sendResponse("250 Directory removed.");
                 } else {
-                    sendResponse("550 Remove directory failed.");
+                    sendResponse("550 Xoa thu muc that bai (co tep dang duoc su dung).");
                 }
                 return true;
 
             case "DELE":
                 if (!userManager.canDelete(currentUser)) {
-                    sendResponse("550 Permission denied. Delete access required.");
+                    sendResponse("550 Tu choi quyen: Tai khoan '" + currentUser + "' khong co quyen Xoa (D).");
                     return true;
                 }
                 File fileToDelete = resolveSafePath(argument);
                 if (fileToDelete == null) {
-                    sendResponse("550 Access denied: invalid path.");
+                    sendResponse("550 Tu choi truy cap: Duong dan khong hop le.");
                     return true;
                 }
-                if (fileToDelete.exists() && fileToDelete.isFile() && fileToDelete.delete()) {
+                if (!fileToDelete.exists() || !fileToDelete.isFile()) {
+                    sendResponse("550 Khong tim thay tap tin '" + argument + "'.");
+                } else if (fileToDelete.delete()) {
                     gui.log("Client [" + clientIp + "] đã xóa tập tin: " + argument);
                     gui.refreshUserFiles(currentUser);
                     gui.refreshUsersTable();
                     sendResponse("250 File deleted.");
                 } else {
-                    sendResponse("550 Delete file failed.");
+                    sendResponse("550 Xoa tap tin that bai (tep dang duoc su dung).");
                 }
                 return true;
 
@@ -705,19 +727,19 @@ public class ClientSession implements Runnable {
         if (!userManager.canWrite(currentUser)) {
             restOffset = 0;
             gui.log("[CẢNH BÁO] Tài khoản [" + currentUser + "] bị từ chối upload (thiếu quyền W): " + argument);
-            sendResponse("550 Permission denied. Write access required.");
+            sendResponse("550 Tu choi quyen: Tai khoan '" + currentUser + "' chi co quyen '" + userManager.getUserPermissions(currentUser) + "', khong the tai len (Write).");
             return;
         }
         if (!hasDataChannelReady()) {
             restOffset = 0;
-            sendResponse("425 Use PASV or PORT first.");
+            sendResponse("425 Chua mo kenh du lieu (Hay goi PASV hoac PORT truoc).");
             return;
         }
         File uploadFile = resolveSafePath(argument);
         if (uploadFile == null) {
             restOffset = 0;
             gui.log("[CẢNH BÁO BẢO MẬT] Client [" + clientIp + "] cố gắng STOR vượt quyền: " + argument);
-            sendResponse("550 Access denied: invalid path.");
+            sendResponse("550 Tu choi truy cap: Duong dan vuot ngoai thu muc duoc phep.");
             return;
         }
 
@@ -726,7 +748,9 @@ public class ClientSession implements Runnable {
         if (quotaLimit > 0 && usedBefore >= quotaLimit) {
             restOffset = 0;
             gui.log("Client [" + clientIp + "] bị từ chối upload '" + argument + "' do vượt hạn mức Quota (" + usedBefore + "/" + quotaLimit + " bytes).");
-            sendResponse("552 Exceeded storage allocation. Quota limit reached.");
+            sendResponse("552 Vuot han muc dung luong (Quota): Da dung "
+                    + client.model.FTPFile.formatSize(usedBefore) + " / Toi da "
+                    + client.model.FTPFile.formatSize(quotaLimit) + ".");
             return;
         }
 
@@ -772,7 +796,8 @@ public class ClientSession implements Runnable {
             gui.log("Client [" + clientIp + "] upload '" + argument + "' bị hủy giữa chừng do vượt hạn mức Quota!");
             gui.refreshUserFiles(currentUser);
             gui.refreshUsersTable();
-            sendResponse("552 Requested file action aborted. Exceeded storage allocation.");
+            sendResponse("552 Da huy tai len: Tap tin vuot qua han muc dung luong (Quota toi da "
+                    + client.model.FTPFile.formatSize(quotaLimit) + ").");
         } else if (abortRequested) {
             sendResponse("426 Transfer aborted by client.");
         } else {

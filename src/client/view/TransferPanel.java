@@ -22,6 +22,7 @@ public class TransferPanel extends JPanel {
     private final DefaultTableModel queueTableModel;
     private final JTable queueTable;
     private final Map<String, Integer> taskRowMap = new HashMap<>();
+    private final Map<String, String> taskErrorMap = new HashMap<>();
 
     private final JButton btnPauseResume    = new JButton("Tam dung / Tiep tuc");
     private final JButton btnRetry          = new JButton("Thu lai");
@@ -47,7 +48,20 @@ public class TransferPanel extends JPanel {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
 
-        queueTable = new JTable(queueTableModel);
+        queueTable = new JTable(queueTableModel) {
+            @Override
+            public String getToolTipText(MouseEvent e) {
+                int r = rowAtPoint(e.getPoint());
+                if (r >= 0 && r < getRowCount()) {
+                    String id = (String) queueTableModel.getValueAt(r, 0);
+                    String err = taskErrorMap.get(id);
+                    if (err != null && !err.isEmpty()) {
+                        return "<html><b>Chi tiết lỗi:</b> " + err.replace("\n", "<br>") + "</html>";
+                    }
+                }
+                return super.getToolTipText(e);
+            }
+        };
         queueTable.setFillsViewportHeight(true);
 
         queueTable.getColumnModel().getColumn(0).setPreferredWidth(60);
@@ -95,6 +109,19 @@ public class TransferPanel extends JPanel {
         contextMenu.add(menuRemove);
 
         queueTable.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) {
+                    int r = queueTable.rowAtPoint(e.getPoint());
+                    if (r >= 0) {
+                        String id = (String) queueTableModel.getValueAt(r, 0);
+                        String err = taskErrorMap.get(id);
+                        if (err != null && !err.isEmpty()) {
+                            JOptionPane.showMessageDialog(TransferPanel.this, err,
+                                    "Chi tiết lỗi tác vụ " + id, JOptionPane.ERROR_MESSAGE);
+                        }
+                    }
+                }
+            }
             @Override public void mousePressed(MouseEvent e)  { checkPopup(e); }
             @Override public void mouseReleased(MouseEvent e) { checkPopup(e); }
 
@@ -255,6 +282,11 @@ public class TransferPanel extends JPanel {
 
     public synchronized void updateTaskProgress(TransferTask task) {
         SwingUtilities.invokeLater(() -> {
+            if (task.getErrorMessage() != null && !task.getErrorMessage().isEmpty()) {
+                taskErrorMap.put(task.getId(), task.getErrorMessage());
+            } else if (task.getStatus() == TransferStatus.COMPLETED || task.getStatus() == TransferStatus.IN_PROGRESS) {
+                taskErrorMap.remove(task.getId());
+            }
             Integer row = taskRowMap.get(task.getId());
             if (row != null && row >= 0 && row < queueTableModel.getRowCount()) {
                 if (task.getTotalBytes() > 0)
@@ -274,7 +306,7 @@ public class TransferPanel extends JPanel {
         return switch (s) {
             case IN_PROGRESS -> "Dang truyen...";
             case COMPLETED   -> "Hoan tat";
-            case FAILED      -> "Loi";
+            case FAILED      -> "Loi (Xem chi tiet)";
             case CANCELLED   -> "Da huy";
             case PAUSED      -> "Tam dung";
             default          -> "Dang cho";

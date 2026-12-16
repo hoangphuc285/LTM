@@ -5,6 +5,7 @@ import client.model.TransferStatus;
 import client.model.TransferTask;
 import client.network.FTPCommand;
 import client.network.FTPConnection;
+import client.network.FTPErrorExplainer;
 import client.network.FTPResponse;
 
 import java.io.*;
@@ -366,8 +367,8 @@ public class FileTransferService {
 
             DataChannel dc = openDataChannel(FTPCommand.STOR, remoteFileName);
             if (dc.socket == null) {
+                task.setErrorMessage(FTPErrorExplainer.explain(dc.initResponse));
                 task.setStatus(TransferStatus.FAILED);
-                task.setErrorMessage("Server từ chối: " + dc.initResponse.getMessage());
                 return false;
             }
 
@@ -422,8 +423,8 @@ public class FileTransferService {
                     return false;
                 }
             } else {
+                task.setErrorMessage(FTPErrorExplainer.explain(response));
                 task.setStatus(TransferStatus.FAILED);
-                task.setErrorMessage(response.getMessage());
                 return false;
             }
         }
@@ -450,8 +451,8 @@ public class FileTransferService {
 
             DataChannel dc = openDataChannel(FTPCommand.RETR, remoteFileName);
             if (dc.socket == null) {
+                task.setErrorMessage(FTPErrorExplainer.explain(dc.initResponse));
                 task.setStatus(TransferStatus.FAILED);
-                task.setErrorMessage("Server từ chối: " + dc.initResponse.getMessage());
                 return false;
             }
 
@@ -497,8 +498,8 @@ public class FileTransferService {
                     return false;
                 }
             } else {
+                task.setErrorMessage(FTPErrorExplainer.explain(response));
                 task.setStatus(TransferStatus.FAILED);
-                task.setErrorMessage(response.getMessage());
                 return false;
             }
         }

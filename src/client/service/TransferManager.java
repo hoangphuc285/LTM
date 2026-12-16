@@ -4,6 +4,8 @@ import client.model.TransferStatus;
 import client.model.TransferTask;
 import client.network.FTPCommand;
 import client.network.FTPConnection;
+import client.network.FTPErrorExplainer;
+import client.network.FTPResponse;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -53,8 +55,18 @@ public class TransferManager {
             if (useTls) {
                 workerConnection.upgradeToTLS();
             }
-            workerConnection.sendCommand(FTPCommand.USER, username);
-            workerConnection.sendCommand(FTPCommand.PASS, password);
+            FTPResponse uResp = workerConnection.sendCommand(FTPCommand.USER, username);
+            if (uResp.getCode() != 331 && !uResp.isSuccess()) {
+                task.setErrorMessage(FTPErrorExplainer.explainLoginError(uResp, username));
+                task.setStatus(TransferStatus.FAILED);
+                return;
+            }
+            FTPResponse pResp = workerConnection.sendCommand(FTPCommand.PASS, password);
+            if (!pResp.isSuccess()) {
+                task.setErrorMessage(FTPErrorExplainer.explainLoginError(pResp, username));
+                task.setStatus(TransferStatus.FAILED);
+                return;
+            }
 
             String targetDir = task.getRemoteParentDir();
             if (targetDir != null && !targetDir.isEmpty() && !"/".equals(targetDir)) {
@@ -86,8 +98,8 @@ public class TransferManager {
             }
         } catch (Exception e) {
             if (task.getStatus() != TransferStatus.PAUSED && task.getStatus() != TransferStatus.CANCELLED) {
+                task.setErrorMessage(FTPErrorExplainer.explainException(host, port, e));
                 task.setStatus(TransferStatus.FAILED);
-                task.setErrorMessage(e.getMessage());
             }
         } finally {
             workerConnection.disconnect();

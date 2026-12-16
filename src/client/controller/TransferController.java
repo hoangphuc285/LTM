@@ -5,6 +5,7 @@ import client.model.TransferStatus;
 import client.model.TransferTask;
 import client.network.FTPCommand;
 import client.network.FTPConnection;
+import client.network.FTPErrorExplainer;
 import client.network.FTPResponse;
 import client.service.DirectoryService;
 import client.service.FileTransferService;
@@ -431,15 +432,23 @@ public class TransferController {
                 if (loginPanel.isUseTls()) {
                     helperConn.upgradeToTLS();
                 }
-                helperConn.sendCommand(FTPCommand.USER, loginPanel.getUsername());
-                helperConn.sendCommand(FTPCommand.PASS, loginPanel.getPassword());
+                FTPResponse uResp = helperConn.sendCommand(FTPCommand.USER, loginPanel.getUsername());
+                if (uResp.getCode() != 331 && !uResp.isSuccess()) {
+                    logFn.accept("Lỗi xác thực khi tải thư mục: " + FTPErrorExplainer.explainLoginError(uResp, loginPanel.getUsername()));
+                    return;
+                }
+                FTPResponse pResp = helperConn.sendCommand(FTPCommand.PASS, loginPanel.getPassword());
+                if (!pResp.isSuccess()) {
+                    logFn.accept("Lỗi xác thực khi tải thư mục: " + FTPErrorExplainer.explainLoginError(pResp, loginPanel.getUsername()));
+                    return;
+                }
                 helperConn.negotiateCapabilities();
 
                 logFn.accept("Bắt đầu tải về toàn bộ thư mục: " + remoteFullFolderPath);
                 downloadFolderRecursive(helperConn, remoteFullFolderPath, localFolder);
                 logFn.accept("Đã xếp hàng đợi tải về thư mục: " + remoteFullFolderPath);
             } catch (Exception e) {
-                logFn.accept("Lỗi tải về thư mục đệ quy: " + e.getMessage());
+                logFn.accept("Lỗi tải về thư mục đệ quy: " + FTPErrorExplainer.explainException(loginPanel.getHost(), loginPanel.getPort(), e));
             } finally {
                 helperConn.disconnect();
             }

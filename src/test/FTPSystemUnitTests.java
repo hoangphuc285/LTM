@@ -3,6 +3,7 @@ package test;
 import client.model.FTPFile;
 import client.model.SiteProfile;
 import client.model.TransferTask;
+import client.network.FTPErrorExplainer;
 import client.network.FTPResponse;
 import client.network.FTPResponseParser;
 import client.service.ChecksumUtil;
@@ -51,6 +52,7 @@ public class FTPSystemUnitTests {
         testChecksumAndNestedPaths();
         testSiteManagerAesAndTlsFlag();
         testServerTLSContextInit();
+        testErrorExplainerMessages();
 
         System.out.println("==========================================");
         System.out.println("ALL " + passed + " UNIT TEST SUITES PASSED!");
@@ -211,5 +213,18 @@ public class FTPSystemUnitTests {
         assertTrue(new File("config/server.p12").exists(), "Keystore config/server.p12 created");
         passed++;
         System.out.println("[PASS] testServerTLSContextInit");
+    }
+
+    private static void testErrorExplainerMessages() {
+        String eUser = FTPErrorExplainer.explainLoginError(new FTPResponse(530, "Tai khoan khong ton tai (User not found)."), "abc");
+        assertTrue(eUser.contains("Sai tài khoản"), "Explain missing user");
+        String ePass = FTPErrorExplainer.explainLoginError(new FTPResponse(530, "Sai mat khau (Invalid password). Con 4 lan thu."), "user01");
+        assertTrue(ePass.contains("Sai mật khẩu"), "Explain wrong password");
+        String eQuota = FTPErrorExplainer.explain(new FTPResponse(552, "Vuot han muc dung luong (Quota)."));
+        assertTrue(eQuota.contains("Storage Quota"), "Explain quota error");
+        String eConn = FTPErrorExplainer.explainException("127.0.0.1", 2121, new java.net.ConnectException("Connection refused"));
+        assertTrue(eConn.contains("FTP Server chưa được khởi động"), "Explain connection refused");
+        passed++;
+        System.out.println("[PASS] testErrorExplainerMessages");
     }
 }

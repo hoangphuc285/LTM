@@ -3,6 +3,8 @@ package client.view;
 import client.model.FTPFile;
 import client.network.FTPCommand;
 import client.network.FTPConnection;
+import client.network.FTPErrorExplainer;
+import client.network.FTPResponse;
 import client.service.FileTransferService;
 
 import javax.swing.*;
@@ -149,8 +151,14 @@ public class SearchDialog extends JDialog {
                 if (useTls) {
                     activeConn.upgradeToTLS();
                 }
-                activeConn.sendCommand(FTPCommand.USER, user);
-                activeConn.sendCommand(FTPCommand.PASS, pass);
+                FTPResponse uResp = activeConn.sendCommand(FTPCommand.USER, user);
+                if (uResp.getCode() != 331 && !uResp.isSuccess()) {
+                    throw new IllegalStateException(FTPErrorExplainer.explainLoginError(uResp, user));
+                }
+                FTPResponse pResp = activeConn.sendCommand(FTPCommand.PASS, pass);
+                if (!pResp.isSuccess()) {
+                    throw new IllegalStateException(FTPErrorExplainer.explainLoginError(pResp, user));
+                }
                 activeConn.negotiateCapabilities();
 
                 boolean recursive = chkRecursive.isSelected();
