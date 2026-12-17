@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class Server {
     public static final int MAX_CLIENTS = 20;
+    public static final int MAX_SESSIONS_PER_USER = 5;
 
     private final int port;
     private final ServerGUI gui;
@@ -23,7 +24,7 @@ public class Server {
     private ExecutorService clientPool;
     private final AtomicInteger activeClientCount = new AtomicInteger(0);
     private final Map<String, ClientSession> activeSessions = new ConcurrentHashMap<>();
-    private final Map<String, String> onlineUserToIp = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> userSessionCounts = new ConcurrentHashMap<>();
     private boolean isRunning = false;
 
     private static final String CONFIG_PATH = "config/users.conf";
@@ -99,27 +100,30 @@ public class Server {
         }
     }
 
-    public synchronized boolean tryAcquireUserLogin(String username, String clientIp) {
+    public synchronized boolean tryAcquireUserSession(String username) {
         if (username == null) return false;
-        if ("anonymous".equalsIgnoreCase(username.trim())) {
-            return true;
-        }
         String key = username.trim().toLowerCase();
-        if (onlineUserToIp.containsKey(key)) {
+        AtomicInteger count = userSessionCounts.computeIfAbsent(key, k -> new AtomicInteger(0));
+        if (count.get() >= MAX_SESSIONS_PER_USER) {
             return false;
         }
-        onlineUserToIp.put(key, clientIp);
+        count.incrementAndGet();
         return true;
     }
 
-    public void releaseUserLogin(String username, String clientIp) {
+    public synchronized void releaseUserSession(String username) {
         if (username == null) return;
-        onlineUserToIp.remove(username.trim().toLowerCase(), clientIp);
+        String key = username.trim().toLowerCase();
+        AtomicInteger count = userSessionCounts.get(key);
+        if (count != null && count.decrementAndGet() <= 0) {
+            userSessionCounts.remove(key);
+        }
     }
 
-    public boolean isUserOnline(String username) {
-        if (username == null) return false;
-        return onlineUserToIp.containsKey(username.trim().toLowerCase());
+    public int getUserSessionCount(String username) {
+        if (username == null) return 0;
+        AtomicInteger count = userSessionCounts.get(username.trim().toLowerCase());
+        return count != null ? count.get() : 0;
     }
 
     public boolean kickClient(String clientIp) {

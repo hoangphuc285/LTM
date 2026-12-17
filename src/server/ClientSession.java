@@ -216,11 +216,17 @@ public class ClientSession implements Runnable {
                     return true;
                 }
                 if (userManager.authenticate(pendingUser, argument)) {
-                    if (server != null && !server.tryAcquireUserLogin(pendingUser, clientIp)) {
-                        gui.log("Client [" + clientIp + "] bị từ chối đăng nhập '" + pendingUser + "' vì tài khoản đang Online ở phiên khác.");
-                        sendResponse("530 Tai khoan '" + pendingUser + "' dang duoc su dung o noi khac. Khong the dang nhap dong thoi!");
-                        pendingUser = null;
-                        return true;
+                    boolean alreadySameUser = isLoggedIn && currentUser != null && currentUser.equalsIgnoreCase(pendingUser);
+                    if (!alreadySameUser && server != null) {
+                        if (!server.tryAcquireUserSession(pendingUser)) {
+                            gui.log("Client [" + clientIp + "] vượt quá giới hạn " + Server.MAX_SESSIONS_PER_USER + " phiên cho tài khoản '" + pendingUser + "'.");
+                            sendResponse("421 Too many connections (" + Server.MAX_SESSIONS_PER_USER + " max per user).");
+                            pendingUser = null;
+                            return true;
+                        }
+                        if (isLoggedIn && currentUser != null) {
+                            server.releaseUserSession(currentUser);
+                        }
                     }
                     userManager.recordLoginSuccess(clientHostOnly);
                     currentUser = pendingUser;
@@ -654,9 +660,9 @@ public class ClientSession implements Runnable {
         sendResponse(mlsdFormat
                 ? "150 Opening ASCII mode data connection for MLSD."
                 : "150 Opening ASCII mode data connection for file list.");
-        try (Socket dataSocket = openDataSocket();
-             BufferedWriter dataWriter = new BufferedWriter(new OutputStreamWriter(dataSocket.getOutputStream(), StandardCharsets.UTF_8))) {
+        try (Socket dataSocket = openDataSocket()) {
             currentDataSocket = dataSocket;
+            BufferedWriter dataWriter = new BufferedWriter(new OutputStreamWriter(dataSocket.getOutputStream(), StandardCharsets.UTF_8));
             File[] files = listDir.listFiles();
             if (files != null) {
                 for (File f : files) {
@@ -664,6 +670,8 @@ public class ClientSession implements Runnable {
                 }
             }
             dataWriter.flush();
+            // Đóng chiều gửi trước (TLS 1.3 gửi close_notify sạch sẽ, tránh alert user_canceled trên FileZilla)
+            shutdownDataOutput(dataSocket);
             sendResponse("226 Transfer complete.");
         } catch (SocketTimeoutException e) {
             sendResponse("425 Data connection timed out.");
@@ -705,9 +713,9 @@ public class ClientSession implements Runnable {
         sendResponse("150 Opening BINARY mode data connection for " + downloadFile.getName() + " (" + downloadFile.length() + " bytes).");
 
         try (Socket dataSocket = openDataSocket();
-             FileInputStream fis = new FileInputStream(downloadFile);
-             OutputStream os = dataSocket.getOutputStream()) {
+             FileInputStream fis = new FileInputStream(downloadFile)) {
             currentDataSocket = dataSocket;
+            OutputStream os = dataSocket.getOutputStream();
             if (offset > 0) {
                 long skipped = 0;
                 while (skipped < offset) {
@@ -724,6 +732,7 @@ public class ClientSession implements Runnable {
                 sentTotal += len;
             }
             os.flush();
+            shutdownDataOutput(dataSocket);
             if (abortRequested) {
                 sendResponse("426 Connection closed; transfer aborted.");
             } else {
@@ -873,6 +882,14 @@ public class ClientSession implements Runnable {
         return rawSocket;
     }
 
+    private void shutdownDataOutput(Socket dataSocket) {
+        if (dataSocket != null && !dataSocket.isClosed() && !dataSocket.isOutputShutdown()) {
+            try {
+                dataSocket.shutdownOutput();
+            } catch (IOException | UnsupportedOperationException ignored) {}
+        }
+    }
+
     private void closeCurrentDataSocket() {
         Socket ds = currentDataSocket;
         if (ds != null && !ds.isClosed()) {
@@ -1019,7 +1036,9 @@ public class ClientSession implements Runnable {
         } catch (IOException ignored) {
         } finally {
             if (server != null && currentUser != null) {
-                server.releaseUserLogin(currentUser, clientIp);
+                server.releaseUserSession(currentUser);
+                currentUser = null;
+                isLoggedIn = false;
             }
             if (onSessionEnd != null) {
                 onSessionEnd.run();

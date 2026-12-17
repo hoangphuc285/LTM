@@ -54,7 +54,7 @@ public class FTPSystemUnitTests {
         testSiteManagerAesAndTlsFlag();
         testServerTLSContextInit();
         testErrorExplainerMessages();
-        testSingleSessionPerAccount();
+        testMaxSessionsPerAccount();
 
         System.out.println("==========================================");
         System.out.println("ALL " + passed + " UNIT TEST SUITES PASSED!");
@@ -232,14 +232,19 @@ public class FTPSystemUnitTests {
         System.out.println("[PASS] testErrorExplainerMessages");
     }
 
-    private static void testSingleSessionPerAccount() {
+    private static void testMaxSessionsPerAccount() {
         Server s = new Server(2121, null);
-        assertTrue(s.tryAcquireUserLogin("user01", "127.0.0.1:50001"), "First login user01 succeeds");
-        assertTrue(!s.tryAcquireUserLogin("user01", "127.0.0.1:50002"), "Concurrent login user01 blocked");
-        assertTrue(s.tryAcquireUserLogin("user02", "127.0.0.1:50003"), "Different account user02 succeeds");
-        s.releaseUserLogin("user01", "127.0.0.1:50001");
-        assertTrue(s.tryAcquireUserLogin("user01", "127.0.0.1:50004"), "Login user01 after disconnect succeeds");
+        for (int i = 1; i <= Server.MAX_SESSIONS_PER_USER; i++) {
+            assertTrue(s.tryAcquireUserSession("user01"), "Session " + i + " for user01 succeeds");
+        }
+        assertTrue(!s.tryAcquireUserSession("user01"), "6th session for user01 blocked (max 5)");
+        assertEquals(Server.MAX_SESSIONS_PER_USER, s.getUserSessionCount("user01"), "Session count == 5");
+        assertTrue(s.tryAcquireUserSession("user02"), "Different account user02 succeeds");
+
+        s.releaseUserSession("user01");
+        assertEquals(Server.MAX_SESSIONS_PER_USER - 1, s.getUserSessionCount("user01"), "Session count decremented to 4");
+        assertTrue(s.tryAcquireUserSession("user01"), "New session allowed after release");
         passed++;
-        System.out.println("[PASS] testSingleSessionPerAccount");
+        System.out.println("[PASS] testMaxSessionsPerAccount");
     }
 }
